@@ -422,24 +422,30 @@ function glowSprite(color, glowing = true) {
     return sprite;
 }
 
-const bigHead = glowSprite('#fff2c8');
-const flash = glowSprite('#ffb070');
-const fireball = glowSprite('#ffb040');
-const fireCore = glowSprite('#fff6d8');
-const afterglow = glowSprite('#ff4a12');
-const smoke = Array.from({ length: 10 }, () => glowSprite('#1d1726', false));
 const FIRE = ['#fff4d0', '#ffd060', '#ff8a30'];
 const FIREBALL_HOT = new THREE.Color('#ffe08a');
 const FIREBALL_COOL = new THREE.Color('#7a1606');
 const WARM = new THREE.Color('#5a2410');
 const FALL = 3.4; // seconds from first sight to impact
 const SOUND_DELAY = 1.1; // the boom takes a moment to reach you
+const AFTERMATH = 26; // seconds from impact until it's all burnt out
 
-let big = null;
+// every 25-45 seconds a volley: usually one big meteor, sometimes two in a
+// row (30%), now and then three (10%). Each has its own fireball, smoke and glow
+const bigOnes = Array.from({ length: 5 }, () => ({
+    head: glowSprite('#fff2c8'),
+    flash: glowSprite('#ffb070'),
+    fireball: glowSprite('#ffb040'),
+    core: glowSprite('#fff6d8'),
+    afterglow: glowSprite('#ff4a12'),
+    smoke: Array.from({ length: 10 }, () => glowSprite('#1d1726', false)),
+    meteor: null,
+}));
+let comingSoon = []; // when the rest of this volley's meteors launch
+let nextBig = 15 + Math.random() * 10;
 // how spooked the birds are: the boom sets it to 1 and it fades away
 let panic = 0;
 let lastImpact = null;
-let nextBig = 15 + Math.random() * 15;
 let shake = 0;
 
 // which way a point on the screen looks, from -1 to 1 across and up
@@ -452,38 +458,46 @@ function azimuthOf(v) {
     return Math.atan2(v.x, -v.z);
 }
 
+function launchVolley(now) {
+    const roll = Math.random();
+    const count = roll < 0.1 ? 3 : roll < 0.4 ? 2 : 1;
+    let at = now;
+    for (let i = 0; i < count; i++) {
+        comingSoon.push(at);
+        at += 1.2 + Math.random() * 2;
+    }
+    nextBig = now + 25 + Math.random() * 20;
+}
+
 function launchBig(now) {
+    const free = bigOnes.find(one => !one.meteor);
+    if (!free) {
+        return;
+    }
     const side = Math.random() < 0.5 ? -1 : 1;
     // it first lights up high on one side of your screen, and comes down
     // on the horizon towards the other side
     let start = onScreen(side * (0.35 + Math.random() * 0.45), 0.45 + Math.random() * 0.4);
-    let impactAzimuth = azimuthOf(onScreen(-side * Math.random() * 0.4, 0));
+    let impactAzimuth = azimuthOf(onScreen(-side * Math.random() * 0.5, 0));
     if (start.y < 0.12) {
         // looking at the ground: it can't start on screen, so it comes in just above the horizon in front of you
-        impactAzimuth = -facing(look) + (Math.random() - 0.5) * 0.6;
+        impactAzimuth = -facing(look) + (Math.random() - 0.5) * 0.8;
         start = direction(THREE.MathUtils.degToRad(22 + Math.random() * 10), impactAzimuth + side * (0.55 + Math.random() * 0.35));
     }
     start.multiplyScalar(SKY_RADIUS - 20);
     const impact = direction(0, impactAzimuth).multiplyScalar(200 + Math.random() * 40);
-    big = { born: now, start, impact, last: start.clone(), landed: null, boomed: false, puffs: 0 };
+    free.meteor = { born: now, start, impact, last: start.clone(), landed: null, boomed: false, puffs: 0 };
     meteorRoar(FALL);
 }
 
-function hideBig() {
-    [bigHead, flash, fireball, fireCore, afterglow, ...smoke].forEach(sprite => { sprite.visible = false; });
-    skyDome.material.color.setRGB(1, 1, 1);
-    groundMaterial.color.copy(GROUND);
-    grassUniforms.glow.value = 0;
-    hillMaterial.color.copy(HILLS);
+function putAway(one) {
+    [one.head, one.flash, one.fireball, one.core, one.afterglow, ...one.smoke].forEach(sprite => { sprite.visible = false; });
+    one.meteor = null;
 }
 
-function updateBig(now) {
-    if (!big) {
-        if (now > nextBig) {
-            launchBig(now);
-        }
-        return;
-    }
+// moves one meteor along; gives back how much it's lighting up the land
+function updateOneBig(one, now) {
+    const big = one.meteor;
     const age = now - big.born;
 
     // coming down: speeding up, shedding a thick trail of sparks and leaving
@@ -492,9 +506,9 @@ function updateBig(now) {
         const p = Math.pow(age / FALL, 1.7);
         const head = new THREE.Vector3().lerpVectors(big.start, big.impact, p);
         const back = big.start.clone().sub(big.impact).normalize();
-        bigHead.visible = true;
-        bigHead.position.copy(head);
-        bigHead.scale.setScalar(10 + 12 * p);
+        one.head.visible = true;
+        one.head.position.copy(head);
+        one.head.scale.setScalar(10 + 12 * p);
         const steps = 8;
         for (let i = 0; i < steps; i++) {
             const at = new THREE.Vector3().lerpVectors(big.last, head, i / steps);
@@ -506,13 +520,13 @@ function updateBig(now) {
             }
         }
         big.last.copy(head);
-        return;
+        return 0;
     }
 
     // impact!
     if (!big.landed) {
         big.landed = now;
-        bigHead.visible = false;
+        one.head.visible = false;
         for (let i = 0; i < 160; i++) {
             const out = randomDirection().setY(0).normalize().multiplyScalar(8 + Math.random() * 35);
             out.y = 20 + Math.random() * 55;
@@ -525,6 +539,7 @@ function updateBig(now) {
         shake = 1;
         meteorBoom();
         panic = 1;
+        powerCut(now);
         lastImpact = big.impact.clone();
         // no little birds about? the boom scares a flock up out of the trees
         if (!swarm) {
@@ -532,39 +547,32 @@ function updateBig(now) {
         }
     }
 
-    // a flash that lights up the sky and the land
-    const lit = Math.pow(Math.max(0, 1 - since / 1.6), 2);
-    const glow = 0.06 * Math.max(0, 1 - since / 25);
-    const light = lit + glow;
-    skyDome.material.color.setRGB(1 + light * 3, 1 + light * 1.4, 1 + light * 0.6);
-    groundMaterial.color.copy(GROUND).lerp(WARM, light * 0.35);
-    grassUniforms.glow.value = Math.min(1, light * 0.8);
-    hillMaterial.color.copy(HILLS).lerp(WARM, light * 0.4);
-    flash.visible = since < 0.9;
-    flash.position.copy(big.impact).setY(10);
-    flash.scale.setScalar(240);
-    flash.material.opacity = Math.pow(Math.max(0, 1 - since / 0.9), 2);
+    // a flash
+    one.flash.visible = since < 0.9;
+    one.flash.position.copy(big.impact).setY(10);
+    one.flash.scale.setScalar(240);
+    one.flash.material.opacity = Math.pow(Math.max(0, 1 - since / 0.9), 2);
 
     // the fireball: a white-hot core inside a ball that swells, rises and cools
-    fireCore.visible = since < 3.5;
-    fireCore.position.copy(big.impact).setY(6 + since * 6);
-    fireCore.scale.setScalar(26 * Math.min(1, since / 0.3) * (1 - since / 7));
-    fireCore.material.opacity = Math.max(0, 1 - since / 3.5);
+    one.core.visible = since < 3.5;
+    one.core.position.copy(big.impact).setY(6 + since * 6);
+    one.core.scale.setScalar(26 * Math.min(1, since / 0.3) * (1 - since / 7));
+    one.core.material.opacity = Math.max(0, 1 - since / 3.5);
 
-    fireball.visible = since < 9;
-    fireball.position.copy(big.impact).setY(8 + since * 7);
-    fireball.scale.setScalar(50 * (1 - Math.exp(-since * 2.5)) + since * 3);
+    one.fireball.visible = since < 9;
+    one.fireball.position.copy(big.impact).setY(8 + since * 7);
+    one.fireball.scale.setScalar(50 * (1 - Math.exp(-since * 2.5)) + since * 3);
     const cooling = Math.min(1, since / 9);
-    fireball.material.color.copy(FIREBALL_HOT).lerp(FIREBALL_COOL, Math.pow(cooling, 1.4));
-    fireball.material.opacity = Math.pow(Math.max(0, 1 - cooling), 0.7);
+    one.fireball.material.color.copy(FIREBALL_HOT).lerp(FIREBALL_COOL, Math.pow(cooling, 1.4));
+    one.fireball.material.opacity = Math.pow(Math.max(0, 1 - cooling), 0.7);
 
     // a column of smoke drifting up
-    if (big.puffs < smoke.length && since > 0.4 + big.puffs * 0.45) {
-        const puff = smoke[big.puffs++];
+    if (big.puffs < one.smoke.length && since > 0.4 + big.puffs * 0.45) {
+        const puff = one.smoke[big.puffs++];
         puff.visible = true;
         puff.userData = { born: now, drift: (Math.random() - 0.5) * 3 };
     }
-    smoke.forEach(puff => {
+    one.smoke.forEach(puff => {
         if (!puff.visible) {
             return;
         }
@@ -575,26 +583,52 @@ function updateBig(now) {
     });
 
     // and it smoulders on the horizon for a while, embers drifting up
-    afterglow.visible = true;
-    afterglow.position.copy(big.impact).setY(2);
-    afterglow.scale.set(80, 20, 1);
-    afterglow.material.opacity = Math.max(0, 1 - since / 25) * (0.45 + 0.1 * Math.sin(now * 7) * Math.sin(now * 3.1));
+    one.afterglow.visible = true;
+    one.afterglow.position.copy(big.impact).setY(2);
+    one.afterglow.scale.set(80, 20, 1);
+    one.afterglow.material.opacity = Math.max(0, 1 - since / AFTERMATH) * (0.45 + 0.1 * Math.sin(now * 7) * Math.sin(now * 3.1));
     if (since < 20 && Math.random() < 0.5) {
         const at = big.impact.clone().add(new THREE.Vector3((Math.random() - 0.5) * 20, 1, (Math.random() - 0.5) * 20));
         spark(at, new THREE.Vector3((Math.random() - 0.5) * 2, 3 + Math.random() * 6, (Math.random() - 0.5) * 2),
             FIRE[1 + Math.floor(Math.random() * 2)], 2 + Math.random(), 1, { cools: true });
     }
 
-    if (since > 26) {
-        big = null;
-        hideBig();
-        nextBig = now + 30 + Math.random() * 30;
+    if (since > AFTERMATH) {
+        putAway(one);
+        return 0;
     }
+    // the flash, then a faint glow while it burns
+    return Math.pow(Math.max(0, 1 - since / 1.6), 2) + 0.06 * Math.max(0, 1 - since / 25);
+}
+
+function updateBig(now) {
+    if (comingSoon.length === 0 && now > nextBig) {
+        launchVolley(now);
+    }
+    comingSoon = comingSoon.filter(when => {
+        if (now >= when) {
+            launchBig(now);
+            return false;
+        }
+        return true;
+    });
+    let light = 0;
+    bigOnes.forEach(one => {
+        if (one.meteor) {
+            light += updateOneBig(one, now);
+        }
+    });
+    // the impacts light up the sky and the land
+    light = Math.min(light, 1.5);
+    skyDome.material.color.setRGB(1 + light * 3, 1 + light * 1.4, 1 + light * 0.6);
+    groundMaterial.color.copy(GROUND).lerp(WARM, Math.min(1, light * 0.35));
+    grassUniforms.glow.value = Math.min(1, light * 0.8);
+    hillMaterial.color.copy(HILLS).lerp(WARM, Math.min(1, light * 0.4));
 }
 
 // press M to call one down now
 window.addEventListener('keydown', (event) => {
-    if (event.key.toLowerCase() === 'm' && !big) {
+    if (event.key.toLowerCase() === 'm' && comingSoon.length === 0) {
         nextBig = 0;
     }
     if (event.key.toLowerCase() === 'f') {
@@ -928,6 +962,26 @@ function drawWindow(person, lightsOn) {
     windowTexture.needsUpdate = true;
 }
 
+// a boom knocks the farmhouse power about: the lights flicker off and on a
+// few times, then come back for good. The candle upstairs doesn't care
+let flickers = [];
+
+function powerCut(now) {
+    // when the lights go off and on: an odd mix of quick blinks and longer outs
+    flickers = [];
+    let at = now + 0.05 + Math.random() * 0.2;
+    const times = 4 + 2 * Math.floor(Math.random() * 2);
+    for (let i = 0; i < times; i++) {
+        flickers.push(at);
+        at += i % 2 === 0 ? 0.08 + Math.random() * 0.5 : 0.06 + Math.random() * 0.25;
+    }
+}
+
+function powerOn(now) {
+    // off after each odd number of switches, on again after each even one
+    return flickers.filter(when => now >= when).length % 2 === 0;
+}
+
 // what's happening in the window: a little script, picked at random each time
 let farmScene = null;
 let nextFarmScene = 6 + Math.random() * 8;
@@ -988,6 +1042,9 @@ function updateFarm(now) {
         } else {
             person = personAt(farmScene, t);
         }
+    }
+    if (!powerOn(now)) {
+        lightsOn = false;
     }
     // only redraw when something in the window has changed
     const drawing = person ? `${Math.round(person.x)},${person.bob},${person.pose},${person.frame},${lightsOn}` : `${lightsOn}`;
