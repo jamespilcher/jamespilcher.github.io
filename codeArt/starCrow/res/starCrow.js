@@ -1518,12 +1518,12 @@ function updateFarBirds(now, dt) {
         }
     }
 
-    // forward is -z; your head sits on top of the post
-    const back = 0.15;
+    // forward is -z; your head sits right on top of the post
+    const back = 0;
     const shoulder = 2.35;
     // the post and the crossbar
-    part(new THREE.CylinderGeometry(0.07, 0.08, 2.75, 5), wood, 0, 1.375, back + 0.05);
-    part(new THREE.CylinderGeometry(0.055, 0.055, 2.0, 5), wood, 0, shoulder, back + 0.05, { rotate: [0, 0, Math.PI / 2] });
+    part(new THREE.CylinderGeometry(0.07, 0.08, 2.75, 5), wood, 0, 1.375, back);
+    part(new THREE.CylinderGeometry(0.055, 0.055, 2.0, 5), wood, 0, shoulder, back, { rotate: [0, 0, Math.PI / 2] });
     // the shirt, stuffed, with a patch on the front
     part(new THREE.CylinderGeometry(0.2, 0.32, 0.85, 6), shirt, 0, 2.0, back, { scaleZ: 0.6 });
     part(new THREE.BoxGeometry(0.16, 0.16, 0.04), patch, 0.08, 1.95, back - 0.19, { rotate: [0.2, 0, 0.3] });
@@ -1532,8 +1532,8 @@ function updateFarBirds(now, dt) {
     tuft(0, 2.45, back - 0.05, new THREE.Vector3(0, 1, -0.3), 4);
     for (const side of [-1, 1]) {
         // a sleeve along the crossbar, straw out of the cuff
-        part(new THREE.CylinderGeometry(0.11, 0.15, 0.8, 5), shirt, side * 0.6, shoulder, back + 0.05, { rotate: [0, 0, -side * Math.PI / 2] });
-        tuft(side * 1.0, shoulder, back + 0.05, new THREE.Vector3(side, -0.2, 0), 5);
+        part(new THREE.CylinderGeometry(0.11, 0.15, 0.8, 5), shirt, side * 0.6, shoulder, back, { rotate: [0, 0, -side * Math.PI / 2] });
+        tuft(side * 1.0, shoulder, back, new THREE.Vector3(side, -0.2, 0), 5);
         // a trouser leg dangling off the post, straw out of the bottom
         part(new THREE.CylinderGeometry(0.12, 0.1, 0.8, 5), trousers, side * 0.14, 1.15, back - 0.02, { rotate: [0.1, 0, side * 0.06] });
         tuft(side * 0.16, 0.72, back - 0.06, new THREE.Vector3(0, -1, -0.2), 4);
