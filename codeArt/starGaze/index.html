@@ -1,60 +1,14 @@
----
-layout: null
----
 <!DOCTYPE html>
-
-<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1">
-
 <html lang="en">
-
 <head>
-    <title>starGaze</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="res/style.css">
-    <link rel="stylesheet" href="../../res/main.css">
-    <link rel="icon" href="../../../res/jim.png">
-  <!-- Google tag (gtag.js) -->
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-REWLQQ5D58"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag() { dataLayer.push(arguments); }
-    gtag('js', new Date());
-
-    gtag('config', 'G-REWLQQ5D58');
-  </script>
+    <meta charset="utf-8">
+    <title>starCrow</title>
+    <!-- starGaze is now starCrow -->
+    <meta http-equiv="refresh" content="0; url=../starCrow/">
+    <link rel="canonical" href="../starCrow/">
+    <script>location.replace('../starCrow/' + location.search + location.hash);</script>
 </head>
-
 <body>
-    {% include navbar.html %}
-    <div class="container">
-        <div class="blogtitle">
-            <i>starGaze</i>
-        </div>
-        <br>
-        <div id="sky">
-            <canvas id="skyCanvas"></canvas>
-            <div id="controls" class="overlay">
-                <button id="soundButton" class="icon"></button>
-                <button id="resetButton" class="icon"></button>
-            </div>
-            <button id="fullscreenButton" class="overlay icon"></button>
-            <div id="bottomRight" class="overlay">
-                <div id="zoom">
-                    <button class="zoomButton" data-step="1" aria-label="zoom in">+</button>
-                    <div id="zoomTrack" role="slider" tabindex="0" aria-label="zoom" aria-orientation="vertical" aria-valuemin="-20" aria-valuemax="100">
-                        <div id="zoomThumb"></div>
-                    </div>
-                    <button class="zoomButton" data-step="-1" aria-label="zoom out">-</button>
-                </div>
-            </div>
-            <button id="gyroButton" class="overlay icon" hidden></button>
-        </div>
-        <p id="hint" class="blogtitle"></p>
-    </div>
-    {% include footer.html %}
-    <script type="module" src="res/starGaze.js"></script>
+    <p><a href="../starCrow/">starGaze is now starCrow</a></p>
 </body>
-
 </html>

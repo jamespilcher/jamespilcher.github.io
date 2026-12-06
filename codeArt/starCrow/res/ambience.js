@@ -1,4 +1,4 @@
-// Low-poly night sounds, all synthesized: a soft pad, crunchy 8-bit twinkles,
+// Low-poly night sounds, all synthesized: a soft pad,
 // crickets and a bit of wind. Nothing to download.
 
 let ctx = null;
@@ -12,8 +12,6 @@ const PAD_CHORDS = [
     [130.81, 196.00, 329.63], // C
     [98.00, 146.83, 246.94],  // G
 ];
-// A minor pentatonic, up high, for the twinkles
-const TWINKLE_NOTES = [440.00, 523.25, 587.33, 659.25, 783.99, 880.00, 1046.50, 1174.66, 1318.51];
 
 function noiseBuffer(seconds) {
     const buffer = ctx.createBuffer(1, ctx.sampleRate * seconds, ctx.sampleRate);
@@ -50,7 +48,7 @@ function setUp() {
     // a few big steps of full volume, which would round quiet sounds to
     // nothing, so turn them up going in and back down coming out
     crushed = ctx.createGain();
-    const CRUSH_BOOST = 8;
+    const CRUSH_BOOST = 20;
     const louder = ctx.createGain();
     louder.gain.value = CRUSH_BOOST;
     const crusher = bitcrusher(6);
@@ -69,7 +67,6 @@ function setUp() {
     startPad();
     startWind();
     startCrickets();
-    scheduleTwinkle();
 }
 
 // ------------------------------------------------------------------ pad
@@ -169,41 +166,7 @@ function startCrickets() {
     });
 }
 
-// ------------------------------------------------------------------ twinkles
-
-function blip(frequency, length, volume, type) {
-    const t = ctx.currentTime + 0.02;
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.value = frequency;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(volume, t + 0.005);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
-    osc.connect(gain).connect(crushed);
-    osc.start(t);
-    osc.stop(t + length + 0.05);
-    return { osc, t };
-}
-
-function scheduleTwinkle() {
-    setTimeout(scheduleTwinkle, 2000 + Math.random() * 4500);
-    if (!on) {
-        return;
-    }
-    const note = TWINKLE_NOTES[Math.floor(Math.random() * TWINKLE_NOTES.length)];
-    blip(note, 1.2, 0.03, 'square');
-}
-
 // ------------------------------------------------------------------ outside
-
-export function shootingStar() {
-    if (!on) {
-        return;
-    }
-    const { osc, t } = blip(1800, 0.9, 0.025, 'triangle');
-    osc.frequency.exponentialRampToValueAtTime(500, t + 0.8);
-}
 
 // a big meteor: a roar that builds as it comes down
 export function meteorRoar(seconds) {
@@ -262,7 +225,7 @@ export function meteorBoom() {
     rumble.stop(t + 6);
 }
 
-// a goose, far off: a short nasal two-note honk, a bit 8-bit
+// a goose, far off: a short soft nasal two-note honk
 export function gooseHonk(pan, loudness) {
     if (!on) {
         return;
@@ -271,7 +234,7 @@ export function gooseHonk(pan, loudness) {
     const pitch = 290 + Math.random() * 80;
     const panner = ctx.createStereoPanner();
     panner.pan.value = pan;
-    panner.connect(crushed);
+    panner.connect(master);
     const notes = Math.random() < 0.6 ? 2 : 1;
     for (let n = 0; n < notes; n++) {
         const start = t + n * 0.17;
@@ -282,10 +245,10 @@ export function gooseHonk(pan, loudness) {
         const nasal = ctx.createBiquadFilter();
         nasal.type = 'bandpass';
         nasal.frequency.value = 1100;
-        nasal.Q.value = 3;
+        nasal.Q.value = 1.5;
         const gain = ctx.createGain();
         gain.gain.setValueAtTime(0, start);
-        gain.gain.linearRampToValueAtTime(0.1 * loudness, start + 0.015);
+        gain.gain.linearRampToValueAtTime(0.05 * loudness, start + 0.03);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.13);
         osc.connect(nasal).connect(gain).connect(panner);
         osc.start(start);

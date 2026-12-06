@@ -1,5 +1,5 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-import { shootingStar as shootingStarSound, meteorRoar, meteorBoom, gooseHonk, setSound, soundRunning } from './ambience.js';
+import { meteorRoar, meteorBoom, gooseHonk, setSound, soundRunning } from './ambience.js';
 import { setIcon } from './icons.js';
 
 // ------------------------------------------------------------------ setup
@@ -30,6 +30,33 @@ function resize() {
 }
 new ResizeObserver(resize).observe(wrap);
 resize();
+
+// flat cards that face the spot you stand on. three's own sprites stay flat
+// to the screen, so they tilt and swing about as you look around; these stay
+// put in the world, and since you never move they always look right on.
+// Upright ones (trees) only turn round, so they never lean
+const cards = [];
+const cardShape = new THREE.PlaneGeometry(1, 1);
+
+function card(material, { upright = false } = {}) {
+    const mesh = new THREE.Mesh(cardShape, material);
+    mesh.userData.upright = upright;
+    cards.push(mesh);
+    return mesh;
+}
+
+function faceCards() {
+    for (const one of cards) {
+        if (!one.visible) {
+            continue;
+        }
+        if (one.userData.upright) {
+            one.lookAt(camera.position.x, one.position.y, camera.position.z);
+        } else {
+            one.lookAt(camera.position);
+        }
+    }
+}
 
 const SKY_RADIUS = 400;
 
@@ -170,7 +197,7 @@ scene.add(starSphere);
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestFilter;
     texture.colorSpace = THREE.SRGBColorSpace;
-    const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: '#e8ecff', depthWrite: false }));
+    const moon = card(new THREE.MeshBasicMaterial({ map: texture, color: '#e8ecff', depthWrite: false }));
     moon.position.copy(direction(THREE.MathUtils.degToRad(24), THREE.MathUtils.degToRad(165))).multiplyScalar(SKY_RADIUS - 20);
     moon.scale.setScalar(34);
     scene.add(moon);
@@ -298,7 +325,6 @@ function launchStreak(born, start, heading, tint) {
         duration: 0.5 + Math.random() * 1.1,
         // now and then a bright one that throws off more, bigger sparks
         bright: Math.random() < 0.2,
-        heard: false,
     };
 }
 
@@ -328,10 +354,6 @@ function updateShootingStars(now) {
         const flight = streak.flight;
         if (!flight || now < flight.born) {
             return;
-        }
-        if (!flight.heard) {
-            flight.heard = true;
-            shootingStarSound();
         }
         const age = (now - flight.born) / flight.duration;
         if (age > 1) {
@@ -391,7 +413,7 @@ const glowTexture = (() => {
 })();
 
 function glowSprite(color, glowing = true) {
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    const sprite = card(new THREE.MeshBasicMaterial({
         map: glowTexture, color, transparent: true, depthWrite: false,
         blending: glowing ? THREE.AdditiveBlending : THREE.NormalBlending,
     }));
@@ -575,6 +597,10 @@ window.addEventListener('keydown', (event) => {
     if (event.key.toLowerCase() === 'm' && !big) {
         nextBig = 0;
     }
+    if (event.key.toLowerCase() === 'f') {
+        farmScene = null;
+        nextFarmScene = 0;
+    }
     if (event.key.toLowerCase() === 'g' && !flock) {
         nextFlock = 0;
     }
@@ -712,6 +738,11 @@ const grassUniforms = { glow: { value: 0 } };
     scene.add(grass);
 }
 
+// where the farmhouse stands: behind you, off over your right shoulder,
+// under the moon. You have to turn round to find it
+const FARM_AZIMUTH = THREE.MathUtils.degToRad(145);
+const FARM_DISTANCE = 40;
+
 // ------------------------------------------------------------------ tree billboards
 
 // flat pixel-art pines that always turn to face you, like old games did
@@ -746,14 +777,231 @@ function pineTexture() {
     for (let i = 0; i < 70; i++) {
         const azimuth = Math.random() * Math.PI * 2;
         const distance = 28 + Math.pow(Math.random(), 0.7) * 100;
+        // leave the farmhouse's bit of field clear
+        const offFarm = Math.atan2(Math.sin(azimuth - FARM_AZIMUTH), Math.cos(azimuth - FARM_AZIMUTH));
+        if (Math.abs(offFarm) < 0.3 && distance < FARM_DISTANCE + 25) {
+            continue;
+        }
         const height = 6 + Math.random() * 6;
         // further away, a little bluer, like there's air in the way
         const tint = near.clone().lerp(far, (distance - 28) / 100);
-        const tree = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, color: tint, alphaTest: 0.5 }));
+        const tree = card(new THREE.MeshBasicMaterial({ map: texture, color: tint, alphaTest: 0.5 }), { upright: true });
         tree.scale.set(height * 15 / 32, height, 1);
         tree.position.copy(direction(0, azimuth).multiplyScalar(distance)).setY(height / 2);
         scene.add(tree);
     }
+}
+
+// ------------------------------------------------------------------ the farmhouse
+
+// a little low-poly farmhouse across the field, lights on. Now and then
+// someone shows up in the big window: walks past, stops to look out, has a
+// drink, gives you a wave. Sometimes they turn the lights off for a bit
+const WINDOW_W = 24;
+const WINDOW_H = 28;
+const windowCanvas = document.createElement('canvas');
+windowCanvas.width = WINDOW_W;
+windowCanvas.height = WINDOW_H;
+const windowContext = windowCanvas.getContext('2d');
+const windowTexture = new THREE.CanvasTexture(windowCanvas);
+windowTexture.magFilter = THREE.NearestFilter;
+windowTexture.minFilter = THREE.NearestFilter;
+windowTexture.generateMipmaps = false;
+windowTexture.colorSpace = THREE.SRGBColorSpace;
+
+const farmGlows = [];
+let upstairsWindow;
+{
+    const farm = new THREE.Group();
+    const material = color => new THREE.MeshLambertMaterial({ color, flatShading: true });
+    const walls = material('#3b3247');
+    const roof = material('#2b1d24');
+    const wood = material('#2a1c16');
+    const W = 8;
+    const H = 4.5;
+    const D = 6;
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), walls);
+    body.position.y = H / 2;
+    farm.add(body);
+
+    // a pitched roof, overhanging a little, and a chimney
+    const gable = new THREE.Shape();
+    gable.moveTo(-W / 2 - 0.4, 0);
+    gable.lineTo(W / 2 + 0.4, 0);
+    gable.lineTo(0, 2.7);
+    gable.closePath();
+    const roofMesh = new THREE.Mesh(new THREE.ExtrudeGeometry(gable, { depth: D + 0.6, bevelEnabled: false }), roof);
+    roofMesh.position.set(0, H, -D / 2 - 0.3);
+    farm.add(roofMesh);
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.8, 0.7), roof);
+    chimney.position.set(2.2, H + 1.9, -0.8);
+    farm.add(chimney);
+
+    // the door
+    const door = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.3, 0.12), wood);
+    door.position.set(-2.4, 1.15, D / 2 + 0.03);
+    farm.add(door);
+
+    // the big window, drawn into a little canvas so someone can be in it
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.2 * WINDOW_H / WINDOW_W),
+        new THREE.MeshBasicMaterial({ map: windowTexture }));
+    front.position.set(1.3, 2.3, D / 2 + 0.02);
+    farm.add(front);
+
+    // a small window up in the gable, lit by something flickery
+    upstairsWindow = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ color: '#ffb35c' }));
+    upstairsWindow.position.set(0, H + 0.9, D / 2 + 0.32);
+    farm.add(upstairsWindow);
+
+    farm.position.copy(direction(0, FARM_AZIMUTH).multiplyScalar(FARM_DISTANCE));
+    // the front faces you
+    farm.lookAt(0, 0, 0);
+    scene.add(farm);
+
+    // a soft warm glow round each window, and a patch of light on the grass
+    const glowAt = (local, size, opacity) => {
+        const glow = glowSprite('#ff9a40');
+        glow.position.copy(farm.localToWorld(local.clone()));
+        glow.scale.setScalar(size);
+        glow.visible = true;
+        glow.userData.opacity = opacity;
+        farmGlows.push(glow);
+        return glow;
+    };
+    farm.updateMatrixWorld();
+    glowAt(new THREE.Vector3(1.3, 2.3, D / 2 + 0.6), 5, 0.16);
+    glowAt(new THREE.Vector3(1.3, 0.2, D / 2 + 2.5), 6, 0.1);
+    glowAt(new THREE.Vector3(0, H + 0.9, D / 2 + 0.6), 2.5, 0.15);
+}
+
+// the person in the window, as a dark pixel shape against the lamplight
+function drawWindow(person, lightsOn) {
+    const c = windowContext;
+    // lamplight, warmer and dimmer towards the bottom, or dark
+    const bands = lightsOn ? ['#ffd08a', '#ffc070', '#f4a552', '#e08a3c'] : ['#1a1220', '#160f1b', '#130d18', '#100b14'];
+    bands.forEach((color, i) => {
+        c.fillStyle = color;
+        c.fillRect(0, Math.floor(i * WINDOW_H / 4), WINDOW_W, Math.ceil(WINDOW_H / 4));
+    });
+    if (person && lightsOn) {
+        c.fillStyle = '#2a140c';
+        const x = Math.round(person.x);
+        const y = person.bob;
+        const block = (x0, y0, w, h) => c.fillRect(x0, y0 + y, w, h);
+        // head, neck, shoulders and body (from the waist up, the sill hides the rest)
+        block(x - 1, 7, 2, 1);
+        block(x - 2, 8, 4, 3);
+        block(x - 1, 11, 2, 1);
+        block(x - 1, 12, 2, 1);
+        block(x - 3, 13, 6, 1);
+        block(x - 4, 14, 8, WINDOW_H);
+        // arms
+        if (person.pose === 'wave') {
+            const swing = person.frame % 2;
+            block(x + 4, 14, 2, WINDOW_H);
+            block(x - 6, 6, 2, 9);
+            block(x - 7 + swing * 2, 3, 2, 3);
+        } else if (person.pose === 'drink') {
+            block(x - 6, 14, 2, WINDOW_H);
+            if (person.frame % 2) {
+                // cup up to the mouth
+                block(x + 4, 10, 2, 5);
+                block(x + 2, 9, 2, 2);
+            } else {
+                block(x + 4, 14, 2, WINDOW_H);
+                block(x + 5, 18, 2, 2);
+            }
+        } else {
+            block(x - 6, 14, 2, WINDOW_H);
+            block(x + 4, 14, 2, WINDOW_H);
+        }
+    }
+    // the window frame: a cross of glazing bars and an edge
+    c.fillStyle = '#1a1210';
+    c.fillRect(0, 0, WINDOW_W, 1);
+    c.fillRect(0, WINDOW_H - 1, WINDOW_W, 1);
+    c.fillRect(0, 0, 1, WINDOW_H);
+    c.fillRect(WINDOW_W - 1, 0, 1, WINDOW_H);
+    c.fillRect(Math.floor(WINDOW_W / 2), 0, 1, WINDOW_H);
+    c.fillRect(0, Math.floor(WINDOW_H / 2), WINDOW_W, 1);
+    windowTexture.needsUpdate = true;
+}
+
+// what's happening in the window: a little script, picked at random each time
+let farmScene = null;
+let nextFarmScene = 6 + Math.random() * 8;
+let lastWindowDrawing = '';
+const OFF_LEFT = -6;
+const OFF_RIGHT = WINDOW_W + 6;
+const MIDDLE = WINDOW_W / 2;
+
+function pickFarmScene(now) {
+    const kinds = [['walk', 3], ['look', 2], ['drink', 2], ['wave', 1.5], ['lightsOut', 1.2]];
+    let roll = Math.random() * kinds.reduce((sum, [, weight]) => sum + weight, 0);
+    const kind = kinds.find(([, weight]) => (roll -= weight) < 0)[0];
+    const fromLeft = Math.random() < 0.5;
+    const lengths = { walk: 5, look: 9, drink: 10, wave: 7, lightsOut: 12 + Math.random() * 10 };
+    farmScene = { kind, born: now, length: lengths[kind], from: fromLeft ? OFF_LEFT : OFF_RIGHT, to: fromLeft ? OFF_RIGHT : OFF_LEFT };
+}
+
+// someone walks in, does their thing in the middle, and walks out again
+function personAt(sceneNow, t) {
+    const walkTime = 1.6;
+    const bob = Math.floor(t * 4) % 2;
+    if (sceneNow.kind === 'walk') {
+        const x = sceneNow.from + (sceneNow.to - sceneNow.from) * (t / sceneNow.length);
+        return { x, bob, pose: 'stand', frame: 0 };
+    }
+    if (t < walkTime) {
+        return { x: sceneNow.from + (MIDDLE - sceneNow.from) * (t / walkTime), bob, pose: 'stand', frame: 0 };
+    }
+    if (t > sceneNow.length - walkTime) {
+        const out = (t - (sceneNow.length - walkTime)) / walkTime;
+        return { x: MIDDLE + (sceneNow.to - MIDDLE) * out, bob, pose: 'stand', frame: 0 };
+    }
+    const still = t - walkTime;
+    if (sceneNow.kind === 'wave') {
+        return { x: MIDDLE, bob: 0, pose: 'wave', frame: Math.floor(still * 4) };
+    }
+    if (sceneNow.kind === 'drink') {
+        // a sip every couple of seconds
+        return { x: MIDDLE, bob: 0, pose: 'drink', frame: still % 2.4 > 1.4 ? 1 : 0 };
+    }
+    return { x: MIDDLE, bob: 0, pose: 'stand', frame: 0 };
+}
+
+function updateFarm(now) {
+    if (!farmScene && now > nextFarmScene) {
+        pickFarmScene(now);
+    }
+    let person = null;
+    let lightsOn = true;
+    if (farmScene) {
+        const t = now - farmScene.born;
+        if (t > farmScene.length) {
+            farmScene = null;
+            // most of the time there's nobody there
+            nextFarmScene = now + 12 + Math.random() * 30;
+        } else if (farmScene.kind === 'lightsOut') {
+            lightsOn = false;
+        } else {
+            person = personAt(farmScene, t);
+        }
+    }
+    // only redraw when something in the window has changed
+    const drawing = person ? `${Math.round(person.x)},${person.bob},${person.pose},${person.frame},${lightsOn}` : `${lightsOn}`;
+    if (drawing !== lastWindowDrawing) {
+        lastWindowDrawing = drawing;
+        drawWindow(person, lightsOn);
+    }
+    // the glows go with the lights, and the upstairs one flickers like a candle
+    const flicker = 0.85 + 0.15 * Math.sin(now * 9) * Math.sin(now * 5.3);
+    upstairsWindow.material.color.setRGB(1, 0.7 * flicker, 0.36 * flicker);
+    farmGlows.forEach((glow, i) => {
+        const on = i === 2 ? flicker : lightsOn ? 1 : 0;
+        glow.material.opacity = glow.userData.opacity * on;
+    });
 }
 
 // ------------------------------------------------------------------ fireflies
@@ -849,7 +1097,7 @@ const BIRD_FRAMES = [
 const FLAP = [0, 1, 2, 1];
 
 const birds = Array.from({ length: 14 }, () => {
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    const sprite = card(new THREE.MeshBasicMaterial({
         map: BIRD_FRAMES[1], color: '#000000', alphaTest: 0.5, depthWrite: false,
     }));
     sprite.scale.set(6.5, 2.9, 1);
@@ -1015,7 +1263,7 @@ const ARRIVE = 7;   // seconds flying in
 const SWIRL = 16;   // seconds swirling about
 const LEAVE = 12;   // seconds heading off
 const swarmBirds = Array.from({ length: SWARM_SIZE }, () => {
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    const sprite = card(new THREE.MeshBasicMaterial({
         map: SMALL_BIRD_FRAMES[0], color: '#000000', alphaTest: 0.5, depthWrite: false,
     }));
     sprite.scale.set(2.6, 1.7, 1);
@@ -1157,7 +1405,7 @@ const FAR_GROUPS = 4;
 const FAR_PER_GROUP = 8;
 const farGroups = Array.from({ length: FAR_GROUPS }, () => ({
     birds: Array.from({ length: FAR_PER_GROUP }, () => {
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        const sprite = card(new THREE.MeshBasicMaterial({
             map: SMALL_BIRD_FRAMES[0], color: '#000000', alphaTest: 0.5, depthWrite: false,
         }));
         sprite.visible = false;
@@ -1668,10 +1916,12 @@ renderer.setAnimationLoop(() => {
     updateBirds(now, dt);
     updateSwarm(now, dt);
     updateFarBirds(now, dt);
+    updateFarm(now);
     panic = Math.max(0, panic - dt / 7);
     updateSparks(dt);
     updateFireflies(now);
     updateZoom(dt);
     updateCamera(now, dt);
+    faceCards();
     renderer.render(scene, camera);
 });
