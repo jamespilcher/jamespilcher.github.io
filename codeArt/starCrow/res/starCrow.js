@@ -197,7 +197,7 @@ scene.add(starSphere);
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestFilter;
     texture.colorSpace = THREE.SRGBColorSpace;
-    const moon = card(new THREE.MeshBasicMaterial({ map: texture, color: '#e8ecff', depthWrite: false }));
+    const moon = card(new THREE.MeshBasicMaterial({ map: texture, color: '#e8ecff', transparent: true, depthWrite: false }));
     moon.position.copy(direction(THREE.MathUtils.degToRad(24), THREE.MathUtils.degToRad(165))).multiplyScalar(SKY_RADIUS - 20);
     moon.scale.setScalar(34);
     scene.add(moon);
