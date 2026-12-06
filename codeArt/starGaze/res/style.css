@@ -147,10 +147,10 @@ body.noScroll {
 #zoomTrack {
     position: relative;
     width: 0.6rem;
-    height: 8.5rem;
+    height: 9.5rem;
     background:
         /* notches, one per zoom step */
-        repeating-linear-gradient(to bottom, #8a86c9 0 2px, transparent 2px calc(100% / 11)) center / 100% calc(100% + 2px) no-repeat,
+        repeating-linear-gradient(to bottom, #8a86c9 0 2px, transparent 2px calc(100% / 13)) center / 100% calc(100% + 2px) no-repeat,
         #0c0d24;
     box-shadow: inset 2px 2px 0 #050614, inset -2px -2px 0 #3a3c7a;
     cursor: ns-resize;

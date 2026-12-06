@@ -255,6 +255,37 @@ export function meteorBoom() {
     rumble.stop(t + 6);
 }
 
+// a goose, far off: a short nasal two-note honk, a bit 8-bit
+export function gooseHonk(pan, loudness) {
+    if (!on) {
+        return;
+    }
+    const t = ctx.currentTime + 0.02;
+    const pitch = 290 + Math.random() * 80;
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+    panner.connect(crushed);
+    const notes = Math.random() < 0.6 ? 2 : 1;
+    for (let n = 0; n < notes; n++) {
+        const start = t + n * 0.17;
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(pitch * (n ? 0.86 : 1), start);
+        osc.frequency.exponentialRampToValueAtTime(pitch * (n ? 0.78 : 0.9), start + 0.12);
+        const nasal = ctx.createBiquadFilter();
+        nasal.type = 'bandpass';
+        nasal.frequency.value = 1100;
+        nasal.Q.value = 3;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(0.05 * loudness, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.13);
+        osc.connect(nasal).connect(gain).connect(panner);
+        osc.start(start);
+        osc.stop(start + 0.15);
+    }
+}
+
 // turn the sound on or off. Browsers only let it actually start from a tap,
 // click or key press, so call this from one of those
 export function setSound(wanted) {

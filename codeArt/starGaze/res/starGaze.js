@@ -1,5 +1,5 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-import { shootingStar as shootingStarSound, meteorRoar, meteorBoom, setSound, soundRunning } from './ambience.js';
+import { shootingStar as shootingStarSound, meteorRoar, meteorBoom, gooseHonk, setSound, soundRunning } from './ambience.js';
 import { setIcon } from './icons.js';
 
 // ------------------------------------------------------------------ setup
@@ -410,6 +410,9 @@ const FALL = 3.4; // seconds from first sight to impact
 const SOUND_DELAY = 1.1; // the boom takes a moment to reach you
 
 let big = null;
+// how spooked the birds are: the boom sets it to 1 and it fades away
+let panic = 0;
+let lastImpact = null;
 let nextBig = 15 + Math.random() * 15;
 let shake = 0;
 
@@ -494,6 +497,12 @@ function updateBig(now) {
         big.boomed = true;
         shake = 1;
         meteorBoom();
+        panic = 1;
+        lastImpact = big.impact.clone();
+        // no little birds about? the boom scares a flock up out of the trees
+        if (!swarm) {
+            launchSwarm(now, big.impact);
+        }
     }
 
     // a flash that lights up the sky and the land
@@ -559,6 +568,12 @@ function updateBig(now) {
 window.addEventListener('keydown', (event) => {
     if (event.key.toLowerCase() === 'm' && !big) {
         nextBig = 0;
+    }
+    if (event.key.toLowerCase() === 'g' && !flock) {
+        nextFlock = 0;
+    }
+    if (event.key.toLowerCase() === 'b' && !swarm) {
+        nextSwarm = 0;
     }
 });
 
@@ -696,6 +711,346 @@ function updateFireflies(now) {
     glow.needsUpdate = true;
 }
 
+// ------------------------------------------------------------------ birds
+
+// now and then a skein of geese flies across in a V, low down, as dark
+// shapes against the glow of the horizon, honking to each other
+
+// wings up, level, down: tiny pixel frames
+const BIRD_FRAMES = [
+    ['#.......#',
+     '.#.....#.',
+     '..##.##..',
+     '....#....'],
+    ['.........',
+     '.........',
+     '###.#.###',
+     '...#.#...'],
+    ['.........',
+     '....#....',
+     '..##.##..',
+     '.#.....#.'],
+].map(rows => {
+    const canvas2d = document.createElement('canvas');
+    canvas2d.width = rows[0].length;
+    canvas2d.height = rows.length;
+    const context = canvas2d.getContext('2d');
+    context.fillStyle = '#ffffff';
+    rows.forEach((row, y) => [...row].forEach((pixel, x) => {
+        if (pixel === '#') {
+            context.fillRect(x, y, 1, 1);
+        }
+    }));
+    const texture = new THREE.CanvasTexture(canvas2d);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+    return texture;
+});
+// up, level, down, level
+const FLAP = [0, 1, 2, 1];
+
+const birds = Array.from({ length: 14 }, () => {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: BIRD_FRAMES[1], color: '#05050b', alphaTest: 0.5, depthWrite: false,
+    }));
+    sprite.scale.set(4.5, 2, 1);
+    sprite.visible = false;
+    scene.add(sprite);
+    return sprite;
+});
+let flock = null;
+let nextFlock = 8 + Math.random() * 8;
+
+function launchFlock(now) {
+    const way = Math.random() < 0.5 ? -1 : 1;
+    const count = 5 + Math.floor(Math.random() * (birds.length - 4));
+    // like real geese, one arm of the V is usually longer than the other
+    const lopsided = 0.5 + (Math.random() - 0.5) * 0.5;
+    const rows = { [-1]: 0, [1]: 0 };
+    flock = {
+        born: now,
+        way,
+        // starts off to one side of where you're looking and crosses in front
+        from: -facing(look) - way * (1.3 + Math.random() * 0.3),
+        speed: 0.06 + Math.random() * 0.03,
+        elevation: THREE.MathUtils.degToRad(6 + Math.random() * 12),
+        distance: 110 + Math.random() * 60,
+        nextHonk: now + 1,
+        travelled: 0,
+        overhead: Math.random() < 0.4 ? overheadPath() : null,
+        members: birds.slice(0, count).map((sprite, i) => {
+            const side = Math.random() < lopsided ? 1 : -1;
+            const row = i === 0 ? 0 : ++rows[side];
+            // its place in the V: how far behind the leader, out to the side, and up
+            const slot = new THREE.Vector3(row * 3.5, side * row * 2.5, -row * 0.25);
+            return {
+                sprite,
+                slot,
+                // where it actually is, drifting round its place
+                offset: slot.clone().add(randomDirection().multiplyScalar(1.5)),
+                velocity: new THREE.Vector3(),
+                flap: 0,
+                phase: Math.random() * 10,
+                flapRate: 5 + Math.random() * 2,
+            };
+        }),
+    };
+}
+
+// sometimes they come right over your head instead: a straight line from
+// one horizon to the other, high up
+function overheadPath() {
+    const az = Math.random() * Math.PI * 2;
+    const heading = direction(0, az);
+    const side = direction(0, az + Math.PI / 2);
+    const start = heading.clone().multiplyScalar(-260)
+        .addScaledVector(side, (Math.random() - 0.5) * 50)
+        .setY(45 + Math.random() * 25);
+    return { start, heading, side, length: 520 };
+}
+
+const flockCentre = new THREE.Vector3();
+const flockHeading = new THREE.Vector3();
+const flockSide = new THREE.Vector3();
+
+function updateBirds(now, dt) {
+    if (!flock) {
+        if (now > nextFlock) {
+            launchFlock(now);
+        }
+        return;
+    }
+    flock.travelled += dt * flock.speed * (1 + 2.5 * panic);
+    const travelled = flock.travelled;
+    if (travelled > 3) {
+        flock.members.forEach(member => { member.sprite.visible = false; });
+        flock = null;
+        nextFlock = now + 25 + Math.random() * 45;
+        return;
+    }
+    // round in a big arc at the same distance, so they never get closer or further
+    if (flock.overhead) {
+        const path = flock.overhead;
+        flockCentre.copy(path.start).addScaledVector(path.heading, path.length * travelled / 3);
+        flockHeading.copy(path.heading);
+        flockSide.copy(path.side);
+    } else {
+        const around = flock.from + flock.way * travelled;
+        flockCentre.copy(direction(flock.elevation, around)).multiplyScalar(flock.distance);
+        flockHeading.copy(direction(0, around + flock.way * Math.PI / 2));
+        flockSide.copy(direction(0, around)); // out away from you
+    }
+    // a little bit of boids: each goose is pulled back to its place in the V,
+    // wanders a bit, and keeps clear of its neighbours, so the V shuffles about
+    flock.members.forEach(member => {
+        const pull = member.slot.clone().sub(member.offset).multiplyScalar(0.6);
+        const wander = randomDirection().multiplyScalar(2.5 + 8 * panic);
+        const apart = new THREE.Vector3();
+        flock.members.forEach(other => {
+            const gap = member.offset.clone().sub(other.offset);
+            const d = gap.length();
+            if (other !== member && d < 2.5 && d > 0.01) {
+                apart.addScaledVector(gap, 2 / (d * d));
+            }
+        });
+        member.velocity.addScaledVector(pull.add(wander).add(apart), dt);
+        member.velocity.multiplyScalar(Math.max(0, 1 - 1.2 * dt));
+        member.offset.addScaledVector(member.velocity, dt);
+    });
+    flock.members.forEach(member => {
+        const bob = Math.sin(now * 1.3 + member.phase) * 0.4;
+        member.sprite.position.copy(flockCentre)
+            .addScaledVector(flockHeading, -member.offset.x)
+            .addScaledVector(flockSide, member.offset.y)
+            .setY(flockCentre.y + member.offset.z + bob);
+        // flap, with the odd glide
+        member.flap += dt * member.flapRate * (1 + 1.5 * panic);
+        const gliding = panic < 0.2 && Math.sin(now * 0.6 + member.phase) > 0.55;
+        const frame = gliding ? 1 : FLAP[Math.floor(member.flap + member.phase) % FLAP.length];
+        member.sprite.material.map = BIRD_FRAMES[frame];
+        member.sprite.visible = true;
+    });
+    // a honk now and then, from whichever side of you they are
+    if (now > flock.nextHonk) {
+        // and honk a lot more when spooked
+        flock.nextHonk = now + (0.3 + Math.random() * 2.2) * (1 - 0.8 * panic);
+        const seen = flockCentre.clone().project(camera);
+        const pan = seen.z < 1 ? THREE.MathUtils.clamp(seen.x, -1, 1) * 0.8 : 0;
+        // quieter when they're far off to the side or behind you
+        const near = seen.z < 1 && Math.abs(seen.x) < 1.2 ? 1 : 0.4;
+        gooseHonk(pan, near);
+    }
+}
+
+// ------------------------------------------------------------------ a murmuration
+
+// every so often a cloud of little birds swoops in, swirls about as a flock
+// for a bit (boids: each one keeps near the others, flies the same way as its
+// neighbours and doesn't bump into them), then heads off again
+
+const SMALL_BIRD_FRAMES = [
+    ['#.#',
+     '.#.'],
+    ['...',
+     '###'],
+].map(rows => {
+    const canvas2d = document.createElement('canvas');
+    canvas2d.width = rows[0].length;
+    canvas2d.height = rows.length;
+    const context = canvas2d.getContext('2d');
+    context.fillStyle = '#ffffff';
+    rows.forEach((row, y) => [...row].forEach((pixel, x) => {
+        if (pixel === '#') {
+            context.fillRect(x, y, 1, 1);
+        }
+    }));
+    const texture = new THREE.CanvasTexture(canvas2d);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+    return texture;
+});
+
+const SWARM_SIZE = 45;
+const ARRIVE = 7;   // seconds flying in
+const SWIRL = 16;   // seconds swirling about
+const LEAVE = 12;   // seconds heading off
+const swarmBirds = Array.from({ length: SWARM_SIZE }, () => {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: SMALL_BIRD_FRAMES[0], color: '#06060e', alphaTest: 0.5, depthWrite: false,
+    }));
+    sprite.scale.set(1.8, 1.2, 1);
+    sprite.visible = false;
+    scene.add(sprite);
+    return { sprite, position: new THREE.Vector3(), velocity: new THREE.Vector3(), phase: 0, flap: 0 };
+});
+let swarm = null;
+let nextSwarm = 35 + Math.random() * 20;
+
+function launchSwarm(now, startledAt = null) {
+    const way = Math.random() < 0.5 ? -1 : 1;
+    const home = startledAt ? azimuthOf(startledAt) : -facing(look) + (Math.random() - 0.5) * 0.8;
+    swarm = {
+        born: now,
+        way,
+        home,
+        homeElevation: THREE.MathUtils.degToRad(12 + Math.random() * 10),
+        distance: 100 + Math.random() * 40,
+        target: new THREE.Vector3(),
+    };
+    // they come in from off to one side
+    const from = direction(swarm.homeElevation, home - way * 1.5).multiplyScalar(swarm.distance);
+    swarmBirds.forEach(bird => {
+        bird.position.copy(from).add(randomDirection().multiplyScalar(8));
+        bird.velocity.copy(randomDirection()).multiplyScalar(5);
+        bird.phase = Math.random() * 10;
+        bird.flap = 0;
+        bird.sprite.visible = true;
+    });
+    if (startledAt) {
+        // straight up out of the trees in front of the blast, and off they go
+        swarm.born = now - ARRIVE - SWIRL;
+        const trees = direction(0, home).multiplyScalar(swarm.distance);
+        swarmBirds.forEach(bird => {
+            bird.position.copy(trees).add(randomDirection().multiplyScalar(6)).setY(14 + Math.random() * 5);
+            bird.velocity.copy(randomDirection()).multiplyScalar(10).setY(15 + Math.random() * 10);
+        });
+    }
+}
+
+// where the flock is heading for: in from the side, a wander round its spot, then away
+function swarmTarget(age) {
+    let around = swarm.home;
+    let elevation = swarm.homeElevation;
+    if (age < ARRIVE) {
+        around -= swarm.way * 1.5 * (1 - age / ARRIVE);
+    } else if (age < ARRIVE + SWIRL) {
+        const t = age - ARRIVE;
+        around += Math.sin(t * 0.7) * 0.18;
+        elevation += Math.sin(t * 1.1) * 0.06;
+    } else {
+        const t = (age - ARRIVE - SWIRL) / LEAVE;
+        around += swarm.way * 2 * t;
+        elevation += 0.15 * t;
+    }
+    return swarm.target.copy(direction(elevation, around)).multiplyScalar(swarm.distance);
+}
+
+const steer = new THREE.Vector3();
+const centre = new THREE.Vector3();
+const heading = new THREE.Vector3();
+const apart = new THREE.Vector3();
+const gap = new THREE.Vector3();
+
+function updateSwarm(now, dt) {
+    if (!swarm) {
+        if (now > nextSwarm) {
+            launchSwarm(now);
+        }
+        return;
+    }
+    const age = now - swarm.born;
+    if (age > ARRIVE + SWIRL + LEAVE) {
+        swarmBirds.forEach(bird => { bird.sprite.visible = false; });
+        swarm = null;
+        nextSwarm = now + 50 + Math.random() * 50;
+        return;
+    }
+    const target = swarmTarget(age);
+    swarmBirds.forEach(bird => {
+        centre.set(0, 0, 0);
+        heading.set(0, 0, 0);
+        apart.set(0, 0, 0);
+        let neighbours = 0;
+        swarmBirds.forEach(other => {
+            if (other === bird) {
+                return;
+            }
+            gap.subVectors(bird.position, other.position);
+            const d = gap.length();
+            if (d < 9) {
+                centre.add(other.position);
+                heading.add(other.velocity);
+                neighbours++;
+                if (d < 2 && d > 0.01) {
+                    apart.addScaledVector(gap, 1 / (d * d));
+                }
+            }
+        });
+        steer.set(0, 0, 0);
+        if (neighbours) {
+            // stick together, fly the same way
+            steer.addScaledVector(centre.divideScalar(neighbours).sub(bird.position), 0.8);
+            steer.addScaledVector(heading.divideScalar(neighbours).sub(bird.velocity), 0.9);
+        }
+        // don't bump into each other
+        steer.addScaledVector(apart, 25);
+        // and all head for the same spot
+        steer.addScaledVector(gap.subVectors(target, bird.position).normalize().multiplyScalar(22).sub(bird.velocity), 0.7);
+        // spooked: away from the blast, fast
+        if (panic > 0 && lastImpact) {
+            gap.subVectors(bird.position, lastImpact).setY(0).normalize();
+            steer.addScaledVector(gap, 40 * panic);
+            steer.y += 15 * panic;
+        }
+        // keep above the hills
+        if (bird.position.y < 18) {
+            steer.y += (18 - bird.position.y) * 2;
+        }
+        bird.velocity.addScaledVector(steer, dt);
+        const speed = bird.velocity.length();
+        const hurry = 1 + 1.5 * panic;
+        bird.velocity.multiplyScalar(THREE.MathUtils.clamp(speed, 12 * hurry, 28 * hurry) / Math.max(speed, 0.001));
+    });
+    swarmBirds.forEach(bird => {
+        bird.position.addScaledVector(bird.velocity, dt);
+        bird.sprite.position.copy(bird.position);
+        bird.flap += dt * 9 * (1 + panic);
+        bird.sprite.material.map = SMALL_BIRD_FRAMES[Math.floor(bird.flap + bird.phase) % 2];
+    });
+}
+
 // ------------------------------------------------------------------ zoom
 
 // the zoom narrows the field of view, like a cheap telescope. Spread
@@ -704,16 +1059,20 @@ function updateFireflies(now) {
 const WIDE = 70;
 const NARROW = 8;
 const BUTTON_STEP = 0.1;
-let zoom = 0; // 0 is all the way out, 1 all the way in
+// you start at 0; two notches further out go extra wide, 1 is all the way in
+const MOST_OUT = -0.2;
+let zoom = 0;
 let zoomShown = 0;
 
 const zoomTrack = document.getElementById('zoomTrack');
 const zoomThumb = document.getElementById('zoomThumb');
 
 function setZoom(amount) {
-    zoom = THREE.MathUtils.clamp(amount, 0, 1);
+    // snap away rounding dust, so the buttons always land on the notches
+    zoom = THREE.MathUtils.clamp(Math.round(amount * 1000) / 1000, MOST_OUT, 1);
     // zoomed in is at the top, and the thumb stays inside the track
-    zoomThumb.style.bottom = `calc((100% - ${zoomThumb.offsetHeight}px) * ${zoom})`;
+    const along = (zoom - MOST_OUT) / (1 - MOST_OUT);
+    zoomThumb.style.bottom = `calc((100% - ${zoomThumb.offsetHeight}px) * ${along})`;
     zoomTrack.setAttribute('aria-valuenow', Math.round(zoom * 100));
 }
 
@@ -728,7 +1087,8 @@ function updateZoom(dt) {
 function zoomFromPointer(event) {
     const box = zoomTrack.getBoundingClientRect();
     const half = zoomThumb.offsetHeight / 2;
-    setZoom(1 - (event.clientY - box.top - half) / (box.height - 2 * half));
+    const along = 1 - (event.clientY - box.top - half) / (box.height - 2 * half);
+    setZoom(MOST_OUT + along * (1 - MOST_OUT));
 }
 zoomTrack.addEventListener('pointerdown', (event) => {
     zoomTrack.setPointerCapture(event.pointerId);
@@ -1063,6 +1423,9 @@ renderer.setAnimationLoop(() => {
     starSphere.quaternion.setFromAxisAngle(poleAxis, -now * (Math.PI * 2) / 3600);
     updateShootingStars(now);
     updateBig(now);
+    updateBirds(now, dt);
+    updateSwarm(now, dt);
+    panic = Math.max(0, panic - dt / 7);
     updateSparks(dt);
     updateFireflies(now);
     updateZoom(dt);
