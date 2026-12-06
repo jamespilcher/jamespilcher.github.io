@@ -1149,6 +1149,90 @@ function updateSwarm(now, dt) {
     });
 }
 
+// ------------------------------------------------------------------ far-off birds
+
+// little groups of birds way off, drifting along just above the hills.
+// There's nearly always one or two about somewhere round the horizon
+const FAR_GROUPS = 4;
+const FAR_PER_GROUP = 8;
+const farGroups = Array.from({ length: FAR_GROUPS }, () => ({
+    birds: Array.from({ length: FAR_PER_GROUP }, () => {
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: SMALL_BIRD_FRAMES[0], color: '#000000', alphaTest: 0.5, depthWrite: false,
+        }));
+        sprite.visible = false;
+        scene.add(sprite);
+        return { sprite, along: 0, out: 0, up: 0, phase: 0 };
+    }),
+    flight: null,
+}));
+let nextFarGroup = 1;
+
+function launchFarGroup(now) {
+    const group = farGroups.find(g => !g.flight);
+    if (!group) {
+        return;
+    }
+    // half the time somewhere you're looking, otherwise anywhere round
+    const around = Math.random() < 0.5 ? -facing(look) + (Math.random() - 0.5) * 1.4 : Math.random() * Math.PI * 2;
+    const count = 3 + Math.floor(Math.random() * (FAR_PER_GROUP - 2));
+    group.flight = {
+        born: now,
+        around,
+        way: Math.random() < 0.5 ? -1 : 1,
+        speed: 0.02 + Math.random() * 0.02,
+        travelled: 0,
+        lasts: 25 + Math.random() * 15,
+        elevation: THREE.MathUtils.degToRad(7 + Math.random() * 6),
+        distance: 200 + Math.random() * 60,
+        count,
+    };
+    group.birds.forEach((bird, i) => {
+        bird.along = (Math.random() - 0.5) * 16;
+        bird.out = (Math.random() - 0.5) * 10;
+        bird.up = (Math.random() - 0.5) * 5;
+        bird.phase = Math.random() * 10;
+        bird.sprite.visible = i < count;
+    });
+}
+
+function updateFarBirds(now, dt) {
+    if (now > nextFarGroup) {
+        launchFarGroup(now);
+        nextFarGroup = now + 5 + Math.random() * 10;
+    }
+    farGroups.forEach(group => {
+        const flight = group.flight;
+        if (!flight) {
+            return;
+        }
+        const age = now - flight.born;
+        if (age > flight.lasts) {
+            group.birds.forEach(bird => { bird.sprite.visible = false; });
+            group.flight = null;
+            return;
+        }
+        flight.travelled += dt * flight.speed * (1 + 2 * panic);
+        const around = flight.around + flight.way * flight.travelled;
+        const centre = direction(flight.elevation, around).multiplyScalar(flight.distance);
+        const heading = direction(0, around + flight.way * Math.PI / 2);
+        const outward = direction(0, around);
+        // they shrink away to nothing at the start and end, as if from far off
+        const size = Math.min(1, age / 2, (flight.lasts - age) / 2);
+        group.birds.forEach((bird, i) => {
+            if (i >= flight.count) {
+                return;
+            }
+            bird.sprite.position.copy(centre)
+                .addScaledVector(heading, bird.along)
+                .addScaledVector(outward, bird.out)
+                .setY(centre.y + bird.up + Math.sin(now * 1.1 + bird.phase) * 0.8);
+            bird.sprite.scale.set(5 * size, 3.3 * size, 1);
+            bird.sprite.material.map = SMALL_BIRD_FRAMES[Math.floor(now * 7 * (1 + panic) + bird.phase) % 2];
+        });
+    });
+}
+
 // ------------------------------------------------------------------ you
 
 // look down and there you are: a low-poly scarecrow on a post in the field,
@@ -1583,6 +1667,7 @@ renderer.setAnimationLoop(() => {
     updateBig(now);
     updateBirds(now, dt);
     updateSwarm(now, dt);
+    updateFarBirds(now, dt);
     panic = Math.max(0, panic - dt / 7);
     updateSparks(dt);
     updateFireflies(now);

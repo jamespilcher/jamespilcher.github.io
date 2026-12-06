@@ -46,16 +46,23 @@ function setUp() {
     lofi.frequency.value = 3200;
     master.connect(lofi).connect(ctx.destination);
 
-    // bitcrusher, then an echo that feeds back on itself
+    // bitcrusher, then an echo that feeds back on itself. The crusher rounds to
+    // a few big steps of full volume, which would round quiet sounds to
+    // nothing, so turn them up going in and back down coming out
     crushed = ctx.createGain();
+    const CRUSH_BOOST = 8;
+    const louder = ctx.createGain();
+    louder.gain.value = CRUSH_BOOST;
     const crusher = bitcrusher(6);
+    const quieter = ctx.createGain();
+    quieter.gain.value = 1 / CRUSH_BOOST;
     const echo = ctx.createDelay(1);
     echo.delayTime.value = 0.38;
     const feedback = ctx.createGain();
     feedback.gain.value = 0.35;
-    crushed.connect(crusher);
-    crusher.connect(master);
-    crusher.connect(echo);
+    crushed.connect(louder).connect(crusher).connect(quieter);
+    quieter.connect(master);
+    quieter.connect(echo);
     echo.connect(feedback).connect(echo);
     echo.connect(master);
 
