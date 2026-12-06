@@ -93,15 +93,36 @@ function songUrl(index) {
     return `${root}/radio/songs/${encodeURIComponent(songData.songs[index].filename)}`;
 }
 
+// the radio stays on across pages in this tab: each page remembers it and
+// turns it back on at the live position
+var RADIO_ON_KEY = 'radioOn';
+function rememberRadio(on) {
+    try { sessionStorage.setItem(RADIO_ON_KEY, on ? '1' : '0'); } catch (e) {}
+}
+function radioWasOn() {
+    try { return sessionStorage.getItem(RADIO_ON_KEY) === '1'; } catch (e) { return false; }
+}
+
+// true while the click that resumed playback is still being handled, so the
+// same click on the radio button doesn't also mute it
+let resumingClick = false;
+
 async function playRadio(){
+    if (resumingClick) {
+        return;
+    }
     if (!first){
         // works while the first song is still loading, too
         mute_unmute();
         return;
     }
+    turnOnRadio();
+}
+
+async function turnOnRadio() {
     first=false;
-    // one audio element for every song, created inside the tap: phones only
-    // let a page play sound that started from a tap
+    // one audio element for every song: once it has played, it can go on to
+    // the next song without another tap
     audio = new Audio();
     audio.preload = "auto";
     mute_unmute();
@@ -143,9 +164,37 @@ function playSong(index, startTime) {
     }
     // #t= asks the browser to start fetching from that point in the song
     audio.src = songUrl(index) + (startTime > 0 ? `#t=${startTime.toFixed(1)}` : "");
+    playOrWait();
+}
+
+function playOrWait() {
     audio.play().catch(function (error) {
-        console.error('Error playing file:', error);
+        if (error.name === 'NotAllowedError') {
+            // the browser wants a tap before this page plays sound
+            resumeOnFirstInteraction();
+        } else {
+            console.error('Error playing file:', error);
+        }
     });
+}
+
+function resumeOnFirstInteraction() {
+    function resume() {
+        document.removeEventListener('click', resume, true);
+        document.removeEventListener('keydown', resume, true);
+        resumingClick = true;
+        setTimeout(function () { resumingClick = false; }, 0);
+        // time has passed since the page loaded, so catch up with the station
+        const now = radioPosition();
+        if (now.index === currentSongIndex) {
+            audio.currentTime = now.seconds;
+            playOrWait();
+        } else {
+            playSong(now.index, now.seconds);
+        }
+    }
+    document.addEventListener('click', resume, true);
+    document.addEventListener('keydown', resume, true);
 }
 
 async function mute_unmute(){
@@ -163,10 +212,16 @@ function unmute(){
     audio.muted = false;
     radioEmoji.innerHTML = "📻🔊"
     radioButton.setAttribute('data-tooltip', currentSong);
+    rememberRadio(true);
 }
 
 function mute(){
     audio.muted = true;
     radioEmoji.innerHTML = "📻🔇"
     radioButton.setAttribute('data-tooltip', "Unmute Me!");
+    rememberRadio(false);
+}
+
+if (radioWasOn()) {
+    turnOnRadio();
 }
