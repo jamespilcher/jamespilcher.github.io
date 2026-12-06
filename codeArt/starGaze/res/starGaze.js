@@ -503,13 +503,44 @@ function facing(q) {
     return Math.atan2(-flat.x, -flat.z);
 }
 
-// drag to look
+// drag with one finger to look, pinch with two to zoom
+const fingers = new Map();
 let dragging = null;
+let pinchGap = null;
+
+function gapBetweenFingers() {
+    const [a, b] = [...fingers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+// after a pinch, carry on dragging with whichever finger is left
+function fingersChanged() {
+    pinchGap = fingers.size === 2 ? gapBetweenFingers() : null;
+    const left = fingers.size === 1 ? [...fingers.values()][0] : null;
+    dragging = left ? { x: left.x, y: left.y } : null;
+}
+
 wrap.addEventListener('pointerdown', (event) => {
-    dragging = { x: event.clientX, y: event.clientY };
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     wrap.setPointerCapture(event.pointerId);
+    fingersChanged();
 });
 wrap.addEventListener('pointermove', (event) => {
+    if (!fingers.has(event.pointerId)) {
+        return;
+    }
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinchGap !== null) {
+        // spreading your fingers twice as wide makes the sky twice as big,
+        // and the zoom slider moves along with it
+        const gap = gapBetweenFingers();
+        if (gap > 0 && pinchGap > 0) {
+            setZoom(zoom + Math.log(gap / pinchGap) / Math.log(WIDE / NARROW));
+        }
+        pinchGap = gap;
+        lastInput = performance.now() / 1000;
+        return;
+    }
     if (!dragging) {
         return;
     }
@@ -524,11 +555,15 @@ wrap.addEventListener('pointermove', (event) => {
     look.multiply(turn.setFromAxisAngle(xAxis, dy * speed));
     lastInput = performance.now() / 1000;
 });
-wrap.addEventListener('pointerup', () => { dragging = null; });
+function liftFinger(event) {
+    fingers.delete(event.pointerId);
+    fingersChanged();
+}
+wrap.addEventListener('pointerup', liftFinger);
 // holding a finger down shouldn't select the page or pop up a menu
 wrap.addEventListener('contextmenu', (event) => event.preventDefault());
 wrap.addEventListener('selectstart', (event) => event.preventDefault());
-wrap.addEventListener('pointercancel', () => { dragging = null; });
+wrap.addEventListener('pointercancel', liftFinger);
 
 // the gyro: while you hold the gyro button, turning and tilting the phone
 // turns and tilts the view by the same amount. Let go and it stays put, then
