@@ -134,6 +134,32 @@ nav button {
     font-size: 0.8rem;
 }
 }
+/* was set from JavaScript in navbar.js, by window width at load */
+.logo-short {
+    display: none;
+}
+@media (max-width: 599px) {
+    .logo-long {
+        display: none;
+    }
+    .logo-short {
+        display: inline;
+    }
+}
+@media (max-width: 799px) {
+    nav, nav ul, nav li {
+        font-size: 0.9em !important;
+    }
+    nav .logo {
+        font-size: 2em !important;
+    }
+    .logoimage {
+        position: absolute;
+        top: 1.2rem;
+        height: 1.5rem;
+        padding-left: .5rem;
+    }
+}
 /* ---------------------------- FOOTER ------------------------------- */
 footer {
     bottom: 0;

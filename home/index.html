@@ -1,3 +1,6 @@
+---
+layout: null
+---
 <!DOCTYPE html>
 
 <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1">
@@ -28,7 +31,7 @@
 
 <body>
     <canvas id="cursortracker"></canvas>
-    <script src="../navbar.js"></script>
+    {% include navbar.html %}
     <div class="container">
         <div class="welcome"><p>BREAK AWAY FROM THE NORM</p></div>
         <div class="welcomeQuote"><p>- Droidz.org</p></div>
@@ -54,7 +57,7 @@
           <p>First off, I promise (<i>please await!</i>) that I can make pretty websites. 
             However, now is not the time for a pretty website...</p>
 
-          <p>Made with raw HTML, CSS, and JavaScript. Hosted on GitHub Pages.</p>
+          <p>Made with raw HTML, CSS, and JavaScript (and a little bit of Jekyll). Hosted on GitHub Pages.</p>
 
         <br>
         <div id="tab">
@@ -78,7 +81,7 @@
 
     </div>
     <script src="res/sending.js"></script>
-    <script src="../footer.js"></script>
+    {% include footer.html %}
     <script src="../res/cursortracker.js"></script>
 </body>
 

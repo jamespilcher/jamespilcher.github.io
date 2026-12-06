@@ -1,3 +1,6 @@
+---
+layout: null
+---
 <!doctype html>
 
 <meta
@@ -28,7 +31,7 @@
   </head>
 
   <body>
-    <script src="../../navbar.js"></script>
+    {% include navbar.html %}
     <div class="container">
       <div class="blogtitle">
         <i>corkscrewSim</i>
@@ -50,6 +53,6 @@
     </div>
     <script type="module" src="res/corkscrew.js"></script>
     <script src="res/background.js"></script>
-    <script src="../../footer.js"></script>
+    {% include footer.html %}
   </body>
 </html>

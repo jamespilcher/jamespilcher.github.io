@@ -1,3 +1,6 @@
+---
+layout: null
+---
 <!DOCTYPE html>
 
 <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1">
@@ -21,7 +24,7 @@
 </head>
 
 <body>
-    <script src="../../navbar.js"></script>
+    {% include navbar.html %}
     <div class="container">
         <div class="blogtitle">
             <i>reflectionsOnIdentity</i>
@@ -30,7 +33,7 @@
         <canvas id="feed" width="640" height="480"></canvas>
         <p class="feedhint"><i>Needs a webcam and a microphone. Space or tap to begin, F for fullscreen, Q to quit.</i></p>
     </div>
-    <script src="../../footer.js"></script>
+    {% include footer.html %}
     <script type="module" src="res/app.js"></script>
 </body>
 

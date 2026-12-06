@@ -1,3 +1,6 @@
+---
+layout: null
+---
 <!DOCTYPE html>
 
 <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1">
@@ -24,7 +27,7 @@
 <body>
     <canvas id="cursortracker"></canvas>
     <script src="../res/cursortracker.js"></script>
-    <script src="../navbar.js"></script>
+    {% include navbar.html %}
     <div class="container">
         <h2>Music</h2>
         <div class="blogtitle">
@@ -166,7 +169,7 @@
         <br><br>
     </div>
 
-    <script src="../footer.js"></script>
+    {% include footer.html %}
 </body>
 
 </html>
