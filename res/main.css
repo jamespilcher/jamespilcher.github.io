@@ -120,7 +120,7 @@ nav button {
     }
 }
 
-@media (min-width: 450px) {
+@media (min-width: 450px) and (hover: hover) {
 #radioPlayer:hover::after {
     content: attr(data-tooltip);
     position: absolute;

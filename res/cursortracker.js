@@ -81,6 +81,10 @@ class ember {
 embers = [];
 
 function updateCursor(event){
+    // only a real mouse leaves a trail; taps on phones still make fireworks
+    if (event.pointerType && event.pointerType !== 'mouse') {
+        return;
+    }
     if (mousePositions.length > 6) {
         mousePositions.shift();
     }
@@ -91,7 +95,7 @@ function updateCursor(event){
 }
 
 
-document.addEventListener('mousemove', updateCursor);
+document.addEventListener('pointermove', updateCursor);
 
 mouseColours = ["rgba(90, 140, 90, 0.8)", "rgba(255, 140, 255, 0.8)", "rgba(255, 140, 90, 0.8)", "rgba(90, 140, 255, 0.8)"];
 currentColourIndex = Math.floor(Math.random() * mouseColours.length);
@@ -113,7 +117,12 @@ function getSize(index) {
     return minSize + (index * (maxSize - minSize) / mousePositions.length);
 }
 ctx.fillStyle = "rgba(90, 140, 90, 0.8)";
+var drewLastFrame = false;
 setInterval(function() {
+    // nothing on screen and nothing to draw: skip the frame
+    if (mousePositions.length === 0 && embers.length === 0 && !drewLastFrame) {
+        return;
+    }
     ctx.clearRect(0, 0, c.width, c.height);
     // Mouse cursor trail
     for (i = 0; i < mousePositions.length; i++) {
@@ -127,6 +136,7 @@ setInterval(function() {
         ctx.fillStyle = embers[i].colour;
         ctx.fillRect(embers[i].x, embers[i].y, embers[i].size, embers[i].size);
     }
+    drewLastFrame = mousePositions.length > 0 || embers.length > 0;
 }
 , 20);
 

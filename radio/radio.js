@@ -12,8 +12,7 @@ var loaded=false
 var songsDataJson = `${root}/radio/song_data.json`;
 var songData;
 var songs;
-let audioContext;
-let gainNode;
+let audio;
 
 let currentSongIndex;
 let secondsThroughSong = 0;
@@ -73,104 +72,82 @@ async function fetchSongData() {
 
 
 
-async function setUpSongData(){
-    await fetchSongData();
+var songDataReady = fetchSongData();
+
+
+// where the station is right now: which song, and how far into it
+function radioPosition() {
+    const songs = songData.songs;
+    const elapsed = (Date.now() / 1000) % songData.total_duration;
+    let cumulativeDuration = 0;
+    for (let i = 0; i < songs.length; i++) {
+        cumulativeDuration += songs[i].duration;
+        if (elapsed < cumulativeDuration) {
+            return { index: i, seconds: elapsed - (cumulativeDuration - songs[i].duration) };
+        }
+    }
+    return { index: 0, seconds: 0 };
 }
-setUpSongData();
 
+function songUrl(index) {
+    return `${root}/radio/songs/${encodeURIComponent(songData.songs[index].filename)}`;
+}
 
-function playRadio(){
+async function playRadio(){
+    if (!first){
+        // works while the first song is still loading, too
+        mute_unmute();
+        return;
+    }
+    first=false;
+    // one audio element for every song, created inside the tap: phones only
+    // let a page play sound that started from a tap
+    audio = new Audio();
+    audio.preload = "auto";
+    mute_unmute();
+    // a tap before the song list arrived waits for it instead of being dropped
+    if (!songData) {
+        await songDataReady;
+    }
     if (!songData){
         console.log("No song data")
         return;
     }
-    if (first){
-        first=false;
-        startRadio();
-        muted = false;
-    }
-    if (!loaded){
-        return;
-    }
-    else {
-        mute_unmute();
-    }
+    startRadio();
 }
 
 function startRadio() {
-    audioContext = new (window.AudioContext || window.webkitAudioContext)();
-    gainNode = audioContext.createGain();
-    gainNode.connect(audioContext.destination);
-
-    const totalDuration = songData.total_duration;
-    const currentTime = Math.floor(Date.now() / 1000);
-    const totalElapsedSeconds = (currentTime % totalDuration);
-    console.log("Current time: " + currentTime)
-    console.log("Total duration: " + totalDuration)
-    console.log("Total elapsed seconds: " + totalElapsedSeconds)
-    const songs = songData.songs;
-    var song;
-    // Find the current song based on elapsed time
-    let cumulativeDuration = 0;
-    console.log("song length: " + songs.length)
-
-    for (let i = 0; i < songs.length; i++) {
-        song = songs[i];
-        cumulativeDuration += song.duration;
-        if (totalElapsedSeconds < cumulativeDuration) {
-            secondsThroughSong = totalElapsedSeconds - (cumulativeDuration - song.duration);
-        break;
+    // the audio element streams the song, so playback starts after a few
+    // seconds of it have arrived rather than after the whole file
+    const position = radioPosition();
+    currentSongIndex = position.index;
+    audio.addEventListener('loadedmetadata', function () {
+        // jump to the live spot once loading is done, so the time it took doesn't put us behind
+        const now = radioPosition();
+        if (now.index === currentSongIndex) {
+            audio.currentTime = now.seconds;
         }
-    }
-    console.log("Seconds through song: " + secondsThroughSong)
-    console.log("total elapsed seconds: " + totalElapsedSeconds)
-    console.log("cumulative duration: " + cumulativeDuration)
-    console.log("song duration: " + song.duration)
-    mute_unmute();
-    playSongAtTime(song.filename, secondsThroughSong);
+    }, { once: true });
+    audio.addEventListener('playing', function () { loaded = true; });
+    audio.addEventListener('ended', function () {
+        playSong((currentSongIndex + 1) % songData.songs.length, 0);
+    });
+    playSong(currentSongIndex, position.seconds);
 }
 
-
-async function playSongAtTime(song, startTime) {
-    currentSong = song;
-    radioButton.setAttribute('data-tooltip', currentSong);
-    const filePath = `${root}/radio/songs/${song}`;
-    
-    try {
-    const response = await fetch(filePath);
-    const arrayBuffer = await response.arrayBuffer();
-
-    const audioBuffer = await new Promise((resolve, reject) => {
-        audioContext.decodeAudioData(arrayBuffer, resolve, reject);
-    });
-
-    const sourceNode = audioContext.createBufferSource();
-    sourceNode.buffer = audioBuffer;
-
-    // Connect the source node to the audio context's destination (speakers)
-    sourceNode.connect(gainNode);
-
-    // Start playing the current song at the calculated starting time
-    sourceNode.start(0, startTime);
-    //   if (!muted){
-    //     nowplaying.innerHTML=filename;
-    //   }
-    console.log(sourceNode)
-    loaded=true;
-    // Wait for the song to end before playing the next one
-    await new Promise(resolve => {
-        sourceNode.onended = resolve;
-    });
-
-    // When the current song ends, play the next song
-    songs = songData.songs;
-    currentSongIndex = songs.findIndex(s => s.filename === song);
-    next_song = songs[(currentSongIndex + 1) % songs.length].filename;
-    await playSongAtTime(next_song, 0); // Continue with the next song
-    } catch (error) {
-    console.error('Error fetching or playing file:', error);
+function playSong(index, startTime) {
+    currentSongIndex = index;
+    currentSong = songData.songs[index].filename;
+    if (!muted) {
+        radioButton.setAttribute('data-tooltip', currentSong);
     }
+    // #t= asks the browser to start fetching from that point in the song
+    audio.src = songUrl(index) + (startTime > 0 ? `#t=${startTime.toFixed(1)}` : "");
+    audio.play().catch(function (error) {
+        console.error('Error playing file:', error);
+    });
 }
+
 async function mute_unmute(){
         if (muted){
             unmute();
@@ -183,16 +160,13 @@ async function mute_unmute(){
     }
 
 function unmute(){
-    gainNode.gain.value = "1";
+    audio.muted = false;
     radioEmoji.innerHTML = "📻🔊"
     radioButton.setAttribute('data-tooltip', currentSong);
-    console.log(gainNode)
 }
 
 function mute(){
-    gainNode.gain.value = "0";
+    audio.muted = true;
     radioEmoji.innerHTML = "📻🔇"
     radioButton.setAttribute('data-tooltip', "Unmute Me!");
-    console.log(gainNode)
 }
-
