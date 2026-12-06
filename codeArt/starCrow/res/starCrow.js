@@ -671,7 +671,7 @@ const hillMaterial = new THREE.MeshBasicMaterial({ color: HILLS });
     }
 
     const treeMaterial = new THREE.MeshBasicMaterial({ color: '#030306' });
-    for (const [azimuthDegrees, distance] of [[70, 14], [95, 22], [210, 18], [250, 11], [300, 26], [320, 16]]) {
+    for (const [azimuthDegrees, distance] of [[60, 14], [140, 22], [210, 18], [250, 11], [300, 26], [320, 16]]) {
         const tree = new THREE.Group();
         const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 1.4, 5), treeMaterial);
         trunk.position.y = 0.7;
@@ -738,9 +738,9 @@ const grassUniforms = { glow: { value: 0 } };
     scene.add(grass);
 }
 
-// where the farmhouse stands: behind you, off over your right shoulder,
-// under the moon. You have to turn round to find it
-const FARM_AZIMUTH = THREE.MathUtils.degToRad(145);
+// where the farmhouse stands: off to your right and a little behind, out of view when you
+// start, so you have to look round to find it
+const FARM_AZIMUTH = THREE.MathUtils.degToRad(110);
 const FARM_DISTANCE = 40;
 
 // ------------------------------------------------------------------ tree billboards
