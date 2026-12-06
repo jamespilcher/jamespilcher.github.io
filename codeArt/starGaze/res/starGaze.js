@@ -373,10 +373,7 @@ function updateZoom(dt) {
 function zoomFromPointer(event) {
     const box = zoomTrack.getBoundingClientRect();
     const half = zoomThumb.offsetHeight / 2;
-    // turned sideways, the track's "up" points right on the real screen
-    const fromTop = isTurned() ? box.right - event.clientX : event.clientY - box.top;
-    const length = isTurned() ? box.width : box.height;
-    setZoom(1 - (fromTop - half) / (length - 2 * half));
+    setZoom(1 - (event.clientY - box.top - half) / (box.height - 2 * half));
 }
 zoomTrack.addEventListener('pointerdown', (event) => {
     zoomTrack.setPointerCapture(event.pointerId);
@@ -411,16 +408,10 @@ for (const panel of document.querySelectorAll('.overlay')) {
 
 // ------------------------------------------------------------------ fullscreen
 
-// fullscreen, always landscape. Real fullscreen (and on phones a landscape
-// lock) where the browser allows it; otherwise the sky just fills the page,
-// and if a phone is still upright the view turns sideways (iPhone)
+// fullscreen: the sky pops out to fill the screen and follows however the
+// phone is held. Real fullscreen (and on Android a landscape lock) where the
+// browser allows it; otherwise it just fills the page (iPhone)
 const fullscreenButton = document.getElementById('fullscreenButton');
-const portrait = window.matchMedia('(orientation: portrait)');
-
-function isTurned() {
-    return wrap.classList.contains('fullscreen') && wrap.classList.contains('turnable') && portrait.matches;
-}
-
 async function enterFullscreen() {
     wrap.classList.add('fullscreen');
     document.body.classList.add('noScroll');
@@ -455,10 +446,7 @@ document.addEventListener('fullscreenchange', () => {
         exitFullscreen();
     }
 });
-// on a phone held upright, fullscreen turns the view sideways; on a computer it doesn't
-if (window.matchMedia('(pointer: coarse)').matches) {
-    wrap.classList.add('turnable');
-}
+
 
 // ------------------------------------------------------------------ sound
 
@@ -498,10 +486,22 @@ setIcon(fullscreenButton, 'fullscreen', 'fullscreen');
 
 // ------------------------------------------------------------------ looking around
 
-// you start facing forward, level with the horizon
-let yaw = 0;
-let pitch = 0;
+// where you're looking, as a rotation. No limits: you can tip right over
+// the top and carry on round, upside down. You start facing forward, level
+// with the horizon
+const look = new THREE.Quaternion();
+const worldUp = new THREE.Vector3(0, 1, 0);
+const xAxis = new THREE.Vector3(1, 0, 0);
+const turn = new THREE.Quaternion();
 let lastInput = 0;
+
+// which way round you're facing, ignoring up and down
+function facing(q) {
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    // looking straight up or down, go by the top of the view instead
+    const flat = Math.hypot(forward.x, forward.z) > 0.01 ? forward : new THREE.Vector3(0, -Math.sign(forward.y), 0).applyQuaternion(q);
+    return Math.atan2(-flat.x, -flat.z);
+}
 
 // drag to look
 let dragging = null;
@@ -513,28 +513,27 @@ wrap.addEventListener('pointermove', (event) => {
     if (!dragging) {
         return;
     }
-    let dx = event.clientX - dragging.x;
-    let dy = event.clientY - dragging.y;
+    const dx = event.clientX - dragging.x;
+    const dy = event.clientY - dragging.y;
     dragging = { x: event.clientX, y: event.clientY };
-    if (isTurned()) {
-        // the view is turned a quarter, so the drag is too
-        [dx, dy] = [dy, -dx];
-    }
     // zoomed in, the same drag moves you less
     const speed = 0.005 * camera.fov / WIDE;
-    yaw += dx * speed;
-    // all the way up to straight overhead and down to your feet
-    pitch = THREE.MathUtils.clamp(pitch + dy * speed, -Math.PI / 2 + 0.001, Math.PI / 2 - 0.001);
+    // upside down, left and right swap, so the sky still follows your finger
+    const upsideDown = new THREE.Vector3(0, 1, 0).applyQuaternion(look).y < 0;
+    look.premultiply(turn.setFromAxisAngle(worldUp, (upsideDown ? -dx : dx) * speed));
+    look.multiply(turn.setFromAxisAngle(xAxis, dy * speed));
     lastInput = performance.now() / 1000;
 });
 wrap.addEventListener('pointerup', () => { dragging = null; });
+// holding a finger down shouldn't select the page or pop up a menu
+wrap.addEventListener('contextmenu', (event) => event.preventDefault());
+wrap.addEventListener('selectstart', (event) => event.preventDefault());
 wrap.addEventListener('pointercancel', () => { dragging = null; });
 
 // the gyro: while you hold the gyro button, turning and tilting the phone
 // turns and tilts the view by the same amount. Let go and it stays put, then
 // grab again to carry on, like picking up a mouse
 const gyro = { allowed: false, held: false, have: false, device: new THREE.Quaternion(), grabbedAt: null };
-const deviceLook = new THREE.Euler(0, 0, 0, 'YXZ');
 const screenToCamera = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
 const deviceEuler = new THREE.Euler();
 const zAxis = new THREE.Vector3(0, 0, 1);
@@ -544,9 +543,7 @@ function onOrientation(event) {
     if (event.alpha === null) {
         return;
     }
-    // turned sideways, the view acts like a landscape screen
-    const realAngle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-    const screenAngle = THREE.MathUtils.degToRad(realAngle + (isTurned() ? 90 : 0));
+    const screenAngle = THREE.MathUtils.degToRad((screen.orientation && screen.orientation.angle) || window.orientation || 0);
     deviceEuler.set(
         THREE.MathUtils.degToRad(event.beta),
         THREE.MathUtils.degToRad(event.alpha),
@@ -560,17 +557,22 @@ function onOrientation(event) {
     if (!gyro.held) {
         return;
     }
-    deviceLook.setFromQuaternion(gyro.device);
     if (gyro.grabbedAt === null) {
         // where the phone and the view were when you grabbed: only changes from here count
-        gyro.grabbedAt = { deviceYaw: deviceLook.y, devicePitch: deviceLook.x, yaw, pitch };
+        gyro.grabbedAt = {
+            device: gyro.device.clone(),
+            look: look.clone(),
+            // the view may face a different way round than the phone does
+            offset: new THREE.Quaternion().setFromAxisAngle(worldUp, facing(look) - facing(gyro.device)),
+        };
         return;
     }
     const from = gyro.grabbedAt;
-    // the shortest way round, so crossing from 359° to 0° isn't a full spin
-    const turned = Math.atan2(Math.sin(deviceLook.y - from.deviceYaw), Math.cos(deviceLook.y - from.deviceYaw));
-    yaw = from.yaw + turned;
-    pitch = THREE.MathUtils.clamp(from.pitch + deviceLook.x - from.devicePitch, -Math.PI / 2 + 0.001, Math.PI / 2 - 0.001);
+    // how the phone has turned since the grab, swung round to match the view,
+    // then applied to the view. Any direction, all the way round
+    const moved = gyro.device.clone().multiply(from.device.clone().invert());
+    moved.premultiply(from.offset).multiply(from.offset.clone().invert());
+    look.copy(moved.multiply(from.look));
 }
 
 async function allowGyro() {
@@ -641,8 +643,7 @@ if (touchScreen && 'DeviceOrientationEvent' in window) {
 // back to facing forward, level with the horizon, zoomed out
 const resetButton = document.getElementById('resetButton');
 resetButton.addEventListener('click', () => {
-    yaw = 0;
-    pitch = 0;
+    look.identity();
     setZoom(0);
     // if you're holding the gyro, carry on from the reset view
     gyro.grabbedAt = null;
@@ -652,9 +653,9 @@ resetButton.addEventListener('click', () => {
 function updateCamera(now, dt) {
     // left alone on a computer, you slowly drift round the sky. On a phone it stays put
     if (!touchScreen && !gyro.held && now - lastInput > 4) {
-        yaw += dt * 0.006;
+        look.premultiply(turn.setFromAxisAngle(worldUp, dt * 0.006));
     }
-    camera.rotation.set(pitch, yaw, 0);
+    camera.quaternion.copy(look);
 }
 
 // ------------------------------------------------------------------ loop

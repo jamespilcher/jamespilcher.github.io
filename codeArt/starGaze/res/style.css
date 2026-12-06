@@ -5,6 +5,11 @@
     background: #03040d;
     touch-action: none;
     cursor: grab;
+    /* a long press shouldn't select anything or pop up the save-image menu */
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
 }
 
 #sky:active {
@@ -84,7 +89,7 @@
     left: 0.75rem;
 }
 
-/* fullscreen: the sky covers the whole page */
+/* fullscreen: the sky covers the whole screen, whichever way up the phone is */
 #sky.fullscreen {
     position: fixed;
     top: 0;
@@ -93,18 +98,6 @@
     height: 100vh;
     height: 100dvh;
     z-index: 1000;
-}
-
-/* phone still upright: turn the view a quarter so it's landscape when held sideways */
-@media (orientation: portrait) {
-    #sky.fullscreen.turnable {
-        left: 100vw;
-        width: 100vh;
-        width: 100dvh;
-        height: 100vw;
-        transform-origin: top left;
-        transform: rotate(90deg);
-    }
 }
 
 body.noScroll {
