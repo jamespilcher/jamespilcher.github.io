@@ -591,7 +591,7 @@ async function allowGyro() {
     gyro.allowed = true;
     gyroButton.classList.remove('dim');
     setIcon(gyroButton, 'gyro', 'hold and move your phone to look around');
-    hint.textContent = 'hold the gyro button (bottom left) to look around. We recommend going fullscreen';
+    hint.textContent = 'hold the gyro button (bottom left) to look around. You can also drag around. We recommend going fullscreen';
     setTimeout(() => {
         if (!gyro.have) {
             gyroButton.hidden = true;
@@ -635,7 +635,7 @@ if (touchScreen && 'DeviceOrientationEvent' in window) {
     gyroButton.addEventListener('pointerup', releaseGyro);
     gyroButton.addEventListener('pointercancel', releaseGyro);
     gyroButton.addEventListener('contextmenu', (event) => event.preventDefault());
-    hint.textContent = 'hold the gyro button (bottom left) to look around. We recommend going fullscreen';
+    hint.textContent = 'hold the gyro button (bottom left) to look around. You can also drag around. We recommend going fullscreen';
 } else {
     hint.textContent = 'drag to look around';
 }
