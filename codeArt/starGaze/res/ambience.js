@@ -198,6 +198,63 @@ export function shootingStar() {
     osc.frequency.exponentialRampToValueAtTime(500, t + 0.8);
 }
 
+// a big meteor: a roar that builds as it comes down
+export function meteorRoar(seconds) {
+    if (!on) {
+        return;
+    }
+    const t = ctx.currentTime;
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer(seconds + 0.5);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(250, t);
+    filter.frequency.exponentialRampToValueAtTime(1800, t + seconds);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.1, t + seconds);
+    gain.gain.linearRampToValueAtTime(0, t + seconds + 0.12);
+    noise.connect(filter).connect(gain).connect(master);
+    noise.start(t);
+    noise.stop(t + seconds + 0.5);
+}
+
+// and when it lands: a deep crunchy thud, then a long rumble echoing off the hills
+export function meteorBoom() {
+    if (!on) {
+        return;
+    }
+    const t = ctx.currentTime;
+    const thud = ctx.createOscillator();
+    thud.frequency.setValueAtTime(90, t);
+    thud.frequency.exponentialRampToValueAtTime(28, t + 1.5);
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.0001, t);
+    thudGain.gain.exponentialRampToValueAtTime(0.35, t + 0.02);
+    thudGain.gain.exponentialRampToValueAtTime(0.0001, t + 2.5);
+    thud.connect(thudGain).connect(master);
+    thud.start(t);
+    thud.stop(t + 2.6);
+
+    const rumble = ctx.createBufferSource();
+    rumble.buffer = noiseBuffer(6);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(700, t);
+    filter.frequency.exponentialRampToValueAtTime(90, t + 5);
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.0001, t);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.3, t + 0.05);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.0001, t + 5.5);
+    rumble.connect(filter).connect(rumbleGain);
+    rumbleGain.connect(master);
+    const echoSend = ctx.createGain();
+    echoSend.gain.value = 0.25;
+    rumbleGain.connect(echoSend).connect(crushed);
+    rumble.start(t);
+    rumble.stop(t + 6);
+}
+
 // turn the sound on or off. Browsers only let it actually start from a tap,
 // click or key press, so call this from one of those
 export function setSound(wanted) {

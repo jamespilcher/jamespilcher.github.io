@@ -1,5 +1,5 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-import { shootingStar as shootingStarSound, setSound, soundRunning } from './ambience.js';
+import { shootingStar as shootingStarSound, meteorRoar, meteorBoom, setSound, soundRunning } from './ambience.js';
 import { setIcon } from './icons.js';
 
 // ------------------------------------------------------------------ setup
@@ -53,6 +53,7 @@ function gaussian() {
 
 // ------------------------------------------------------------------ sky
 
+let skyDome;
 {
     const geometry = new THREE.SphereGeometry(SKY_RADIUS + 50, 32, 16);
     const top = new THREE.Color('#03040d');
@@ -71,9 +72,10 @@ function gaussian() {
         colors.push(c.r, c.g, c.b);
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    scene.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    skyDome = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
         vertexColors: true, side: THREE.BackSide, depthWrite: false,
-    })));
+    }));
+    scene.add(skyDome);
 }
 
 // ------------------------------------------------------------------ stars
@@ -170,54 +172,407 @@ scene.add(starSphere);
     scene.add(moon);
 }
 
-// ------------------------------------------------------------------ shooting stars
+// ------------------------------------------------------------------ sparks
 
-const shootingStar = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-    new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false })
-);
-scene.add(shootingStar);
-let shooting = null;
-let nextShootingStar = 4;
+// one pool of square glowing points for everything that burns: meteor trails,
+// flying debris, embers. Each one fades out, the hot ones cooling to red
+const SPARKS = 900;
+const sparkPositions = new Float32Array(SPARKS * 3);
+const sparkTints = new Float32Array(SPARKS * 3);
+const sparkSizes = new Float32Array(SPARKS);
+const sparkGeometry = new THREE.BufferGeometry();
+sparkGeometry.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
+sparkGeometry.setAttribute('tint', new THREE.BufferAttribute(sparkTints, 3));
+sparkGeometry.setAttribute('size', new THREE.BufferAttribute(sparkSizes, 1));
+const sparkPoints = new THREE.Points(sparkGeometry, new THREE.ShaderMaterial({
+    uniforms: { pointScale },
+    vertexShader: `
+        attribute float size;
+        attribute vec3 tint;
+        uniform float pointScale;
+        varying vec3 vTint;
+        void main() {
+            vTint = tint;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = size > 0.0 ? max(1.0, floor(size * pointScale + 0.5)) : 0.0;
+        }`,
+    fragmentShader: `
+        varying vec3 vTint;
+        void main() {
+            gl_FragColor = vec4(vTint, 1.0);
+        }`,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+}));
+sparkPoints.frustumCulled = false;
+scene.add(sparkPoints);
 
-function launchShootingStar(now) {
-    const start = direction(THREE.MathUtils.degToRad(30 + Math.random() * 45), Math.random() * Math.PI * 2);
-    const sideways = new THREE.Vector3().crossVectors(start, randomDirection()).normalize();
-    shooting = { born: now, start: start.multiplyScalar(SKY_RADIUS - 10), heading: sideways.multiplyScalar(120) };
-    shootingStarSound();
+const sparkList = Array.from({ length: SPARKS }, () => ({
+    alive: false, position: new THREE.Vector3(), velocity: new THREE.Vector3(), color: new THREE.Color(),
+    age: 0, life: 1, size: 1, gravity: 0, drag: 0, cools: false,
+}));
+let sparkCursor = 0;
+const EMBER = new THREE.Color('#ff2a08');
+const sparkColor = new THREE.Color();
+
+function spark(position, velocity, color, life, size, { gravity = 0, drag = 0, cools = false } = {}) {
+    // reuses the oldest spark once they're all in use
+    const one = sparkList[sparkCursor];
+    sparkCursor = (sparkCursor + 1) % SPARKS;
+    Object.assign(one, { alive: true, age: 0, life, size, gravity, drag, cools });
+    one.position.copy(position);
+    one.velocity.copy(velocity);
+    one.color.set(color);
 }
 
-function updateShootingStar(now) {
-    if (!shooting) {
-        if (now > nextShootingStar) {
-            launchShootingStar(now);
+function updateSparks(dt) {
+    sparkList.forEach((one, i) => {
+        if (one.alive) {
+            one.age += dt;
+            one.alive = one.age < one.life;
+        }
+        if (!one.alive) {
+            // tucked away under the ground
+            sparkPositions[i * 3 + 1] = -1000;
+            sparkSizes[i] = 0;
+            return;
+        }
+        one.velocity.y -= one.gravity * dt;
+        one.velocity.multiplyScalar(Math.max(0, 1 - one.drag * dt));
+        one.position.addScaledVector(one.velocity, dt);
+        const left = 1 - one.age / one.life;
+        sparkColor.copy(one.color);
+        if (one.cools) {
+            sparkColor.lerp(EMBER, 1 - left);
+        }
+        sparkColor.multiplyScalar(left);
+        one.position.toArray(sparkPositions, i * 3);
+        sparkColor.toArray(sparkTints, i * 3);
+        sparkSizes[i] = one.size;
+    });
+    sparkGeometry.attributes.position.needsUpdate = true;
+    sparkGeometry.attributes.tint.needsUpdate = true;
+    sparkGeometry.attributes.size.needsUpdate = true;
+}
+
+// ------------------------------------------------------------------ shooting stars
+
+// a streak that's brightest at the head and fades away down its tail.
+// A few of them, so a shower can have several going at once
+const TRAIL_POINTS = 16;
+const streaks = Array.from({ length: 8 }, () => {
+    const line = new THREE.Line(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    line.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL_POINTS * 3), 3));
+    line.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TRAIL_POINTS * 3), 3));
+    line.frustumCulled = false;
+    line.visible = false;
+    scene.add(line);
+    return { line, flight: null };
+});
+// mostly white, sometimes a green or orange one
+const meteorTints = ['#ffffff', '#ffffff', '#d6e4ff', '#b8ffd2', '#ffd49a'];
+let nextShootingStar = 3;
+const trailPoint = new THREE.Vector3();
+const trailColor = new THREE.Color();
+
+function launchStreak(born, start, heading, tint) {
+    const free = streaks.find(streak => !streak.flight);
+    if (!free) {
+        return;
+    }
+    free.flight = {
+        born,
+        start: start.clone().multiplyScalar(SKY_RADIUS - 10),
+        // all sorts: short quick flicks to long slow streaks
+        heading: heading.clone().multiplyScalar(100 + Math.random() * 180),
+        tint,
+        length: 0.1 + Math.pow(Math.random(), 1.5) * 0.65,
+        duration: 0.5 + Math.random() * 1.1,
+        // now and then a bright one that throws off more, bigger sparks
+        bright: Math.random() < 0.2,
+        heard: false,
+    };
+}
+
+function launchShootingStars(now) {
+    const start = direction(THREE.MathUtils.degToRad(25 + Math.random() * 50), Math.random() * Math.PI * 2);
+    const heading = new THREE.Vector3().crossVectors(start, randomDirection()).normalize();
+    const tint = new THREE.Color(meteorTints[Math.floor(Math.random() * meteorTints.length)]);
+    if (Math.random() < 0.25) {
+        // a little shower: a few at once, all coming from the same bit of sky
+        const count = 3 + Math.floor(Math.random() * 4);
+        for (let i = 0; i < count; i++) {
+            const nearby = start.clone().addScaledVector(randomDirection(), 0.12).normalize();
+            const sameWay = heading.clone().addScaledVector(randomDirection(), 0.15).normalize();
+            launchStreak(now + Math.random() * 1.8, nearby, sameWay, tint);
+        }
+    } else {
+        launchStreak(now, start, heading, tint);
+    }
+}
+
+function updateShootingStars(now) {
+    if (now > nextShootingStar) {
+        launchShootingStars(now);
+        nextShootingStar = now + 2 + Math.random() * 7;
+    }
+    streaks.forEach(streak => {
+        const flight = streak.flight;
+        if (!flight || now < flight.born) {
+            return;
+        }
+        if (!flight.heard) {
+            flight.heard = true;
+            shootingStarSound();
+        }
+        const age = (now - flight.born) / flight.duration;
+        if (age > 1) {
+            streak.flight = null;
+            streak.line.visible = false;
+            return;
+        }
+        const fade = Math.sin(age * Math.PI);
+        const positions = streak.line.geometry.attributes.position;
+        const colors = streak.line.geometry.attributes.color;
+        for (let i = 0; i < TRAIL_POINTS; i++) {
+            const along = i / (TRAIL_POINTS - 1); // 0 at the tail, 1 at the head
+            trailPoint.copy(flight.start).addScaledVector(flight.heading, Math.max(0, age - flight.length * (1 - along)));
+            positions.setXYZ(i, trailPoint.x, trailPoint.y, trailPoint.z);
+            trailColor.copy(flight.tint).multiplyScalar(fade * along * along);
+            colors.setXYZ(i, trailColor.r, trailColor.g, trailColor.b);
+        }
+        positions.needsUpdate = true;
+        colors.needsUpdate = true;
+        streak.line.visible = true;
+        // a few sparks fall off the head
+        if (Math.random() < (flight.bright ? 1.5 : 0.5) * fade) {
+            spark(trailPoint, randomDirection().multiplyScalar(2), flight.tint, flight.bright ? 1 : 0.6, flight.bright && Math.random() < 0.4 ? 2 : 1, { cools: true });
+        }
+    });
+}
+
+// ------------------------------------------------------------------ the big one
+
+// every minute or two a huge meteor comes roaring down, crashes somewhere out
+// past the hills and goes up in a fireball
+
+// a dithered pixel blob, tinted per use: meteor head, fireball, smoke
+const glowTexture = (() => {
+    const size = 32;
+    const canvas2d = document.createElement('canvas');
+    canvas2d.width = canvas2d.height = size;
+    const context = canvas2d.getContext('2d');
+    const image = context.createImageData(size, size);
+    const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+            const r = Math.hypot((x + 0.5) / size * 2 - 1, (y + 0.5) / size * 2 - 1);
+            const strength = Math.max(0, 1 - r);
+            const solid = Math.min(1, strength * 2.2) > (bayer[(y % 4) * 4 + (x % 4)] + 0.5) / 16;
+            const i = (y * size + x) * 4;
+            const light = 255 * (0.45 + 0.55 * strength);
+            image.data.set([light, light, light, solid ? 255 : 0], i);
+        }
+    }
+    context.putImageData(image, 0, 0);
+    const texture = new THREE.CanvasTexture(canvas2d);
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+    return texture;
+})();
+
+function glowSprite(color, glowing = true) {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture, color, transparent: true, depthWrite: false,
+        blending: glowing ? THREE.AdditiveBlending : THREE.NormalBlending,
+    }));
+    sprite.visible = false;
+    scene.add(sprite);
+    return sprite;
+}
+
+const bigHead = glowSprite('#fff2c8');
+const flash = glowSprite('#ffb070');
+const fireball = glowSprite('#ffb040');
+const fireCore = glowSprite('#fff6d8');
+const afterglow = glowSprite('#ff4a12');
+const smoke = Array.from({ length: 10 }, () => glowSprite('#1d1726', false));
+const FIRE = ['#fff4d0', '#ffd060', '#ff8a30'];
+const FIREBALL_HOT = new THREE.Color('#ffe08a');
+const FIREBALL_COOL = new THREE.Color('#7a1606');
+const WARM = new THREE.Color('#5a2410');
+const FALL = 3.4; // seconds from first sight to impact
+const SOUND_DELAY = 1.1; // the boom takes a moment to reach you
+
+let big = null;
+let nextBig = 15 + Math.random() * 15;
+let shake = 0;
+
+// which way a point on the screen looks, from -1 to 1 across and up
+function onScreen(x, y) {
+    return new THREE.Vector3(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
+}
+
+// round the horizon, the angle direction() takes
+function azimuthOf(v) {
+    return Math.atan2(v.x, -v.z);
+}
+
+function launchBig(now) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    // it first lights up high on one side of your screen, and comes down
+    // on the horizon towards the other side
+    let start = onScreen(side * (0.35 + Math.random() * 0.45), 0.45 + Math.random() * 0.4);
+    let impactAzimuth = azimuthOf(onScreen(-side * Math.random() * 0.4, 0));
+    if (start.y < 0.12) {
+        // looking at the ground: it can't start on screen, so it comes in just above the horizon in front of you
+        impactAzimuth = -facing(look) + (Math.random() - 0.5) * 0.6;
+        start = direction(THREE.MathUtils.degToRad(22 + Math.random() * 10), impactAzimuth + side * (0.55 + Math.random() * 0.35));
+    }
+    start.multiplyScalar(SKY_RADIUS - 20);
+    const impact = direction(0, impactAzimuth).multiplyScalar(200 + Math.random() * 40);
+    big = { born: now, start, impact, last: start.clone(), landed: null, boomed: false, puffs: 0 };
+    meteorRoar(FALL);
+}
+
+function hideBig() {
+    [bigHead, flash, fireball, fireCore, afterglow, ...smoke].forEach(sprite => { sprite.visible = false; });
+    skyDome.material.color.setRGB(1, 1, 1);
+    groundMaterial.color.copy(GROUND);
+    hillMaterial.color.copy(HILLS);
+}
+
+function updateBig(now) {
+    if (!big) {
+        if (now > nextBig) {
+            launchBig(now);
         }
         return;
     }
-    const age = (now - shooting.born) / 0.9;
-    if (age > 1) {
-        shooting = null;
-        shootingStar.material.opacity = 0;
-        nextShootingStar = now + 5 + Math.random() * 12;
+    const age = now - big.born;
+
+    // coming down: speeding up, shedding a thick trail of sparks and leaving
+    // a faint glowing train hanging in the sky
+    if (age < FALL) {
+        const p = Math.pow(age / FALL, 1.7);
+        const head = new THREE.Vector3().lerpVectors(big.start, big.impact, p);
+        const back = big.start.clone().sub(big.impact).normalize();
+        bigHead.visible = true;
+        bigHead.position.copy(head);
+        bigHead.scale.setScalar(10 + 12 * p);
+        const steps = 8;
+        for (let i = 0; i < steps; i++) {
+            const at = new THREE.Vector3().lerpVectors(big.last, head, i / steps);
+            const color = FIRE[i % FIRE.length];
+            spark(at, back.clone().multiplyScalar(4 + Math.random() * 10).add(randomDirection().multiplyScalar(3)),
+                color, 0.5 + Math.random() * 1.0, i % 4 === 0 ? 2 : 1, { drag: 1.5, cools: true });
+            if (i % 2 === 0) {
+                spark(at, randomDirection().multiplyScalar(0.4), '#4a5890', 4 + Math.random() * 3, 1);
+            }
+        }
+        big.last.copy(head);
         return;
     }
-    const head = shooting.start.clone().addScaledVector(shooting.heading, age);
-    const tail = shooting.start.clone().addScaledVector(shooting.heading, Math.max(0, age - 0.25));
-    shootingStar.geometry.setFromPoints([tail, head]);
-    shootingStar.material.opacity = Math.sin(age * Math.PI);
+
+    // impact!
+    if (!big.landed) {
+        big.landed = now;
+        bigHead.visible = false;
+        for (let i = 0; i < 160; i++) {
+            const out = randomDirection().setY(0).normalize().multiplyScalar(8 + Math.random() * 35);
+            out.y = 20 + Math.random() * 55;
+            spark(big.impact, out, FIRE[i % FIRE.length], 2 + Math.random() * 2.5, i % 5 === 0 ? 2 : 1, { gravity: 32, drag: 0.3, cools: true });
+        }
+    }
+    const since = now - big.landed;
+    if (!big.boomed && since > SOUND_DELAY) {
+        big.boomed = true;
+        shake = 1;
+        meteorBoom();
+    }
+
+    // a flash that lights up the sky and the land
+    const lit = Math.pow(Math.max(0, 1 - since / 1.6), 2);
+    const glow = 0.06 * Math.max(0, 1 - since / 25);
+    const light = lit + glow;
+    skyDome.material.color.setRGB(1 + light * 3, 1 + light * 1.4, 1 + light * 0.6);
+    groundMaterial.color.copy(GROUND).lerp(WARM, light * 0.35);
+    hillMaterial.color.copy(HILLS).lerp(WARM, light * 0.4);
+    flash.visible = since < 0.9;
+    flash.position.copy(big.impact).setY(10);
+    flash.scale.setScalar(240);
+    flash.material.opacity = Math.pow(Math.max(0, 1 - since / 0.9), 2);
+
+    // the fireball: a white-hot core inside a ball that swells, rises and cools
+    fireCore.visible = since < 3.5;
+    fireCore.position.copy(big.impact).setY(6 + since * 6);
+    fireCore.scale.setScalar(26 * Math.min(1, since / 0.3) * (1 - since / 7));
+    fireCore.material.opacity = Math.max(0, 1 - since / 3.5);
+
+    fireball.visible = since < 9;
+    fireball.position.copy(big.impact).setY(8 + since * 7);
+    fireball.scale.setScalar(50 * (1 - Math.exp(-since * 2.5)) + since * 3);
+    const cooling = Math.min(1, since / 9);
+    fireball.material.color.copy(FIREBALL_HOT).lerp(FIREBALL_COOL, Math.pow(cooling, 1.4));
+    fireball.material.opacity = Math.pow(Math.max(0, 1 - cooling), 0.7);
+
+    // a column of smoke drifting up
+    if (big.puffs < smoke.length && since > 0.4 + big.puffs * 0.45) {
+        const puff = smoke[big.puffs++];
+        puff.visible = true;
+        puff.userData = { born: now, drift: (Math.random() - 0.5) * 3 };
+    }
+    smoke.forEach(puff => {
+        if (!puff.visible) {
+            return;
+        }
+        const puffAge = now - puff.userData.born;
+        puff.position.copy(big.impact).add(new THREE.Vector3(puff.userData.drift * puffAge, 8 + puffAge * 6, 0));
+        puff.scale.setScalar(14 + puffAge * 5);
+        puff.material.opacity = 0.8 * Math.max(0, 1 - puffAge / 14);
+    });
+
+    // and it smoulders on the horizon for a while, embers drifting up
+    afterglow.visible = true;
+    afterglow.position.copy(big.impact).setY(2);
+    afterglow.scale.set(80, 20, 1);
+    afterglow.material.opacity = Math.max(0, 1 - since / 25) * (0.45 + 0.1 * Math.sin(now * 7) * Math.sin(now * 3.1));
+    if (since < 20 && Math.random() < 0.5) {
+        const at = big.impact.clone().add(new THREE.Vector3((Math.random() - 0.5) * 20, 1, (Math.random() - 0.5) * 20));
+        spark(at, new THREE.Vector3((Math.random() - 0.5) * 2, 3 + Math.random() * 6, (Math.random() - 0.5) * 2),
+            FIRE[1 + Math.floor(Math.random() * 2)], 2 + Math.random(), 1, { cools: true });
+    }
+
+    if (since > 26) {
+        big = null;
+        hideBig();
+        nextBig = now + 30 + Math.random() * 30;
+    }
 }
+
+// press M to call one down now
+window.addEventListener('keydown', (event) => {
+    if (event.key.toLowerCase() === 'm' && !big) {
+        nextBig = 0;
+    }
+});
 
 // ------------------------------------------------------------------ ground
 
+const GROUND = new THREE.Color('#090a14');
+const HILLS = new THREE.Color('#0a0b17');
+const groundMaterial = new THREE.MeshBasicMaterial({ color: GROUND });
+const hillMaterial = new THREE.MeshBasicMaterial({ color: HILLS });
 {
-    const ground = new THREE.Mesh(
-        new THREE.CircleGeometry(SKY_RADIUS + 40, 48),
-        new THREE.MeshBasicMaterial({ color: '#090a14' })
-    );
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(SKY_RADIUS + 40, 48), groundMaterial);
     ground.rotation.x = -Math.PI / 2;
     scene.add(ground);
 
-    const hillMaterial = new THREE.MeshBasicMaterial({ color: '#0a0b17' });
     for (let i = 0; i < 26; i++) {
         const azimuth = (i / 26) * Math.PI * 2 + Math.random() * 0.2;
         const distance = 140 + Math.random() * 90;
@@ -691,6 +1046,11 @@ function updateCamera(now, dt) {
         look.premultiply(turn.setFromAxisAngle(worldUp, dt * 0.006));
     }
     camera.quaternion.copy(look);
+    if (shake > 0) {
+        camera.rotateX((Math.random() - 0.5) * 0.012 * shake);
+        camera.rotateY((Math.random() - 0.5) * 0.012 * shake);
+        shake = Math.max(0, shake - dt * 1.3);
+    }
 }
 
 // ------------------------------------------------------------------ loop
@@ -701,7 +1061,9 @@ renderer.setAnimationLoop(() => {
     const now = clock.elapsedTime;
     pointMaterial.uniforms.time.value = now;
     starSphere.quaternion.setFromAxisAngle(poleAxis, -now * (Math.PI * 2) / 3600);
-    updateShootingStar(now);
+    updateShootingStars(now);
+    updateBig(now);
+    updateSparks(dt);
     updateFireflies(now);
     updateZoom(dt);
     updateCamera(now, dt);
