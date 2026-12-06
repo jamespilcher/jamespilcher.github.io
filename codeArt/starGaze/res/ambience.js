@@ -278,7 +278,7 @@ export function gooseHonk(pan, loudness) {
         nasal.Q.value = 3;
         const gain = ctx.createGain();
         gain.gain.setValueAtTime(0, start);
-        gain.gain.linearRampToValueAtTime(0.05 * loudness, start + 0.015);
+        gain.gain.linearRampToValueAtTime(0.1 * loudness, start + 0.015);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.13);
         osc.connect(nasal).connect(gain).connect(panner);
         osc.start(start);

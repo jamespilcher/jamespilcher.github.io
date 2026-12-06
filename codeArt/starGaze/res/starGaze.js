@@ -105,6 +105,10 @@ const pointMaterial = new THREE.ShaderMaterial({
         void main() {
             gl_FragColor = vec4(vTint, 1.0);
         }`,
+    // stars only ever add light, so faint ones can't show up darker than the
+    // glow near the horizon
+    blending: THREE.AdditiveBlending,
+    transparent: true,
     depthWrite: false,
 });
 
@@ -447,6 +451,7 @@ function hideBig() {
     [bigHead, flash, fireball, fireCore, afterglow, ...smoke].forEach(sprite => { sprite.visible = false; });
     skyDome.material.color.setRGB(1, 1, 1);
     groundMaterial.color.copy(GROUND);
+    grassUniforms.glow.value = 0;
     hillMaterial.color.copy(HILLS);
 }
 
@@ -511,6 +516,7 @@ function updateBig(now) {
     const light = lit + glow;
     skyDome.material.color.setRGB(1 + light * 3, 1 + light * 1.4, 1 + light * 0.6);
     groundMaterial.color.copy(GROUND).lerp(WARM, light * 0.35);
+    grassUniforms.glow.value = Math.min(1, light * 0.8);
     hillMaterial.color.copy(HILLS).lerp(WARM, light * 0.4);
     flash.visible = since < 0.9;
     flash.position.copy(big.impact).setY(10);
@@ -579,9 +585,50 @@ window.addEventListener('keydown', (event) => {
 
 // ------------------------------------------------------------------ ground
 
-const GROUND = new THREE.Color('#090a14');
+// the ground: a dithered pixel texture of darker and lighter patches, some
+// a touch greener, tinted by the material colour so a meteor can light it up
+const GROUND = new THREE.Color('#0e1020');
+const groundTexture = (() => {
+    const size = 64;
+    const canvas2d = document.createElement('canvas');
+    canvas2d.width = canvas2d.height = size;
+    const context = canvas2d.getContext('2d');
+    const image = context.createImageData(size, size);
+    // a few big soft waves that wrap round, so the tiles join up
+    const waves = Array.from({ length: 5 }, () => ({
+        x: 1 + Math.floor(Math.random() * 3), y: 1 + Math.floor(Math.random() * 3), phase: Math.random() * 7,
+    }));
+    const wavy = (x, y, offset) => waves.reduce((sum, w) =>
+        sum + Math.sin((x * w.x + y * w.y) / size * Math.PI * 2 + w.phase + offset), 0) / waves.length;
+    const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    const levels = [0.5, 0.66, 0.82, 1];
+    for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+            const shade = 0.5 + 0.5 * wavy(x, y, 0) + (Math.random() - 0.5) * 0.35;
+            const dither = (bayer[(y % 4) * 4 + (x % 4)] + 0.5) / 16 - 0.5;
+            const level = levels[THREE.MathUtils.clamp(Math.round(shade * 3 + dither), 0, 3)];
+            const green = wavy(x, y, 2) > 0.2;
+            const i = (y * size + x) * 4;
+            image.data.set([
+                255 * level * (green ? 0.8 : 0.95),
+                255 * level,
+                255 * level * (green ? 0.75 : 1),
+                255,
+            ], i);
+        }
+    }
+    context.putImageData(image, 0, 0);
+    const texture = new THREE.CanvasTexture(canvas2d);
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    // a tile every 8 steps
+    texture.repeat.set((SKY_RADIUS + 40) / 4, (SKY_RADIUS + 40) / 4);
+    // crisp pixels close up, smoothed out far away so it doesn't shimmer
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestMipmapLinearFilter;
+    return texture;
+})();
 const HILLS = new THREE.Color('#0a0b17');
-const groundMaterial = new THREE.MeshBasicMaterial({ color: GROUND });
+const groundMaterial = new THREE.MeshBasicMaterial({ color: GROUND, map: groundTexture });
 const hillMaterial = new THREE.MeshBasicMaterial({ color: HILLS });
 {
     const ground = new THREE.Mesh(new THREE.CircleGeometry(SKY_RADIUS + 40, 48), groundMaterial);
@@ -612,6 +659,57 @@ const hillMaterial = new THREE.MeshBasicMaterial({ color: HILLS });
         tree.scale.setScalar(1 + Math.random() * 0.6);
         scene.add(tree);
     }
+}
+
+// ------------------------------------------------------------------ grass
+
+// thousands of little blades round where you sit, thick close by and thinning
+// out. Moonlit at the tips
+const grassUniforms = { glow: { value: 0 } };
+{
+    const BLADES = 7000;
+    const blade = new THREE.BufferGeometry();
+    blade.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0, 1, 0], 3));
+    const grass = new THREE.InstancedMesh(blade, new THREE.ShaderMaterial({
+        uniforms: grassUniforms,
+        vertexShader: `
+            attribute float shade;
+            varying float vHeight;
+            varying float vShade;
+            void main() {
+                vHeight = position.y;
+                vShade = shade;
+                gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+            }`,
+        fragmentShader: `
+            uniform float glow;
+            varying float vHeight;
+            varying float vShade;
+            void main() {
+                vec3 base = vec3(0.035, 0.045, 0.07);
+                vec3 tip = vec3(0.09, 0.12, 0.15);
+                vec3 color = mix(base, tip, vHeight) * vShade;
+                // lit orange when a meteor comes down
+                color = mix(color, vec3(0.3, 0.12, 0.05), glow * vHeight);
+                gl_FragColor = vec4(color, 1.0);
+            }`,
+        side: THREE.DoubleSide,
+    }), BLADES);
+    const shades = new Float32Array(BLADES);
+    const placing = new THREE.Object3D();
+    for (let i = 0; i < BLADES; i++) {
+        const distance = 0.8 + Math.pow(Math.random(), 2) * 30;
+        const around = Math.random() * Math.PI * 2;
+        placing.position.set(Math.sin(around) * distance, 0, -Math.cos(around) * distance);
+        placing.rotation.set((Math.random() - 0.5) * 0.4, Math.random() * Math.PI, (Math.random() - 0.5) * 0.4);
+        placing.scale.set(0.06 + Math.random() * 0.06, 0.25 + Math.random() * 0.45, 1);
+        placing.updateMatrix();
+        grass.setMatrixAt(i, placing.matrix);
+        shades[i] = 0.7 + Math.random() * 0.6;
+    }
+    blade.setAttribute('shade', new THREE.InstancedBufferAttribute(shades, 1));
+    grass.frustumCulled = false;
+    scene.add(grass);
 }
 
 // ------------------------------------------------------------------ tree billboards
@@ -752,15 +850,15 @@ const FLAP = [0, 1, 2, 1];
 
 const birds = Array.from({ length: 14 }, () => {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: BIRD_FRAMES[1], color: '#05050b', alphaTest: 0.5, depthWrite: false,
+        map: BIRD_FRAMES[1], color: '#000000', alphaTest: 0.5, depthWrite: false,
     }));
-    sprite.scale.set(4.5, 2, 1);
+    sprite.scale.set(6.5, 2.9, 1);
     sprite.visible = false;
     scene.add(sprite);
     return sprite;
 });
 let flock = null;
-let nextFlock = 8 + Math.random() * 8;
+let nextFlock = 5 + Math.random() * 5;
 
 function launchFlock(now) {
     const way = Math.random() < 0.5 ? -1 : 1;
@@ -772,13 +870,13 @@ function launchFlock(now) {
         born: now,
         way,
         // starts off to one side of where you're looking and crosses in front
-        from: -facing(look) - way * (1.3 + Math.random() * 0.3),
+        from: -facing(look) - way * (0.9 + Math.random() * 0.2),
         speed: 0.06 + Math.random() * 0.03,
-        elevation: THREE.MathUtils.degToRad(6 + Math.random() * 12),
-        distance: 110 + Math.random() * 60,
+        elevation: THREE.MathUtils.degToRad(8 + Math.random() * 14),
+        distance: 90 + Math.random() * 40,
         nextHonk: now + 1,
         travelled: 0,
-        overhead: Math.random() < 0.4 ? overheadPath() : null,
+        overhead: Math.random() < 0.4 ? overheadPath(-facing(look)) : null,
         members: birds.slice(0, count).map((sprite, i) => {
             const side = Math.random() < lopsided ? 1 : -1;
             const row = i === 0 ? 0 : ++rows[side];
@@ -798,10 +896,10 @@ function launchFlock(now) {
     };
 }
 
-// sometimes they come right over your head instead: a straight line from
-// one horizon to the other, high up
-function overheadPath() {
-    const az = Math.random() * Math.PI * 2;
+// sometimes they come right over your head instead, from behind you, and fly
+// off into the distance in front of you
+function overheadPath(toward) {
+    const az = toward + (Math.random() - 0.5) * 0.6;
     const heading = direction(0, az);
     const side = direction(0, az + Math.PI / 2);
     const start = heading.clone().multiplyScalar(-260)
@@ -823,16 +921,16 @@ function updateBirds(now, dt) {
     }
     flock.travelled += dt * flock.speed * (1 + 2.5 * panic);
     const travelled = flock.travelled;
-    if (travelled > 3) {
+    if (travelled > 2.2) {
         flock.members.forEach(member => { member.sprite.visible = false; });
         flock = null;
-        nextFlock = now + 25 + Math.random() * 45;
+        nextFlock = now + 15 + Math.random() * 20;
         return;
     }
     // round in a big arc at the same distance, so they never get closer or further
     if (flock.overhead) {
         const path = flock.overhead;
-        flockCentre.copy(path.start).addScaledVector(path.heading, path.length * travelled / 3);
+        flockCentre.copy(path.start).addScaledVector(path.heading, path.length * travelled / 2.2);
         flockHeading.copy(path.heading);
         flockSide.copy(path.side);
     } else {
@@ -918,15 +1016,15 @@ const SWIRL = 16;   // seconds swirling about
 const LEAVE = 12;   // seconds heading off
 const swarmBirds = Array.from({ length: SWARM_SIZE }, () => {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: SMALL_BIRD_FRAMES[0], color: '#06060e', alphaTest: 0.5, depthWrite: false,
+        map: SMALL_BIRD_FRAMES[0], color: '#000000', alphaTest: 0.5, depthWrite: false,
     }));
-    sprite.scale.set(1.8, 1.2, 1);
+    sprite.scale.set(2.6, 1.7, 1);
     sprite.visible = false;
     scene.add(sprite);
     return { sprite, position: new THREE.Vector3(), velocity: new THREE.Vector3(), phase: 0, flap: 0 };
 });
 let swarm = null;
-let nextSwarm = 35 + Math.random() * 20;
+let nextSwarm = 20 + Math.random() * 10;
 
 function launchSwarm(now, startledAt = null) {
     const way = Math.random() < 0.5 ? -1 : 1;
@@ -936,11 +1034,11 @@ function launchSwarm(now, startledAt = null) {
         way,
         home,
         homeElevation: THREE.MathUtils.degToRad(12 + Math.random() * 10),
-        distance: 100 + Math.random() * 40,
+        distance: 80 + Math.random() * 30,
         target: new THREE.Vector3(),
     };
     // they come in from off to one side
-    const from = direction(swarm.homeElevation, home - way * 1.5).multiplyScalar(swarm.distance);
+    const from = direction(swarm.homeElevation, home - way * 1.0).multiplyScalar(swarm.distance);
     swarmBirds.forEach(bird => {
         bird.position.copy(from).add(randomDirection().multiplyScalar(8));
         bird.velocity.copy(randomDirection()).multiplyScalar(5);
@@ -964,7 +1062,7 @@ function swarmTarget(age) {
     let around = swarm.home;
     let elevation = swarm.homeElevation;
     if (age < ARRIVE) {
-        around -= swarm.way * 1.5 * (1 - age / ARRIVE);
+        around -= swarm.way * 1.0 * (1 - age / ARRIVE);
     } else if (age < ARRIVE + SWIRL) {
         const t = age - ARRIVE;
         around += Math.sin(t * 0.7) * 0.18;
@@ -994,7 +1092,7 @@ function updateSwarm(now, dt) {
     if (age > ARRIVE + SWIRL + LEAVE) {
         swarmBirds.forEach(bird => { bird.sprite.visible = false; });
         swarm = null;
-        nextSwarm = now + 50 + Math.random() * 50;
+        nextSwarm = now + 30 + Math.random() * 30;
         return;
     }
     const target = swarmTarget(age);
@@ -1049,6 +1147,66 @@ function updateSwarm(now, dt) {
         bird.flap += dt * 9 * (1 + panic);
         bird.sprite.material.map = SMALL_BIRD_FRAMES[Math.floor(bird.flap + bird.phase) % 2];
     });
+}
+
+// ------------------------------------------------------------------ you
+
+// look down and there you are: a low-poly scarecrow on a post in the field,
+// arms out along the crossbar, straw poking out everywhere
+{
+    // only the scarecrow is lit; everything else in the scene paints its own colour
+    scene.add(new THREE.HemisphereLight('#7c88c0', '#0c0c16', 0.9));
+    const moonlight = new THREE.DirectionalLight('#c8d0ff', 0.7);
+    moonlight.position.copy(direction(THREE.MathUtils.degToRad(24), THREE.MathUtils.degToRad(165)));
+    scene.add(moonlight);
+
+    const material = color => new THREE.MeshLambertMaterial({ color, flatShading: true });
+    const wood = material('#4a3524');
+    const shirt = material('#6a2c2a');
+    const patch = material('#3c5a3a');
+    const trousers = material('#2c3550');
+    const rope = material('#7a6440');
+    const straw = material('#c9a54a');
+
+    const scarecrow = new THREE.Group();
+    function part(geometry, mat, x, y, z, { rotate = [0, 0, 0], scaleZ = 1 } = {}) {
+        const mesh = new THREE.Mesh(geometry, mat);
+        mesh.position.set(x, y, z);
+        mesh.rotation.set(...rotate);
+        mesh.scale.z = scaleZ;
+        scarecrow.add(mesh);
+        return mesh;
+    }
+    // a tuft of straw: a few thin cones fanning out along a direction
+    function tuft(x, y, z, pointing, count = 4) {
+        for (let i = 0; i < count; i++) {
+            const cone = part(new THREE.ConeGeometry(0.04, 0.22 + Math.random() * 0.1, 4), straw, x, y, z);
+            cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0),
+                pointing.clone().add(randomDirection().multiplyScalar(0.45)).normalize());
+        }
+    }
+
+    // forward is -z; your head sits on top of the post
+    const back = 0.15;
+    const shoulder = 2.35;
+    // the post and the crossbar
+    part(new THREE.CylinderGeometry(0.07, 0.08, 2.75, 5), wood, 0, 1.375, back + 0.05);
+    part(new THREE.CylinderGeometry(0.055, 0.055, 2.0, 5), wood, 0, shoulder, back + 0.05, { rotate: [0, 0, Math.PI / 2] });
+    // the shirt, stuffed, with a patch on the front
+    part(new THREE.CylinderGeometry(0.2, 0.32, 0.85, 6), shirt, 0, 2.0, back, { scaleZ: 0.6 });
+    part(new THREE.BoxGeometry(0.16, 0.16, 0.04), patch, 0.08, 1.95, back - 0.19, { rotate: [0.2, 0, 0.3] });
+    part(new THREE.CylinderGeometry(0.33, 0.33, 0.07, 6), rope, 0, 1.6, back, { scaleZ: 0.6 });
+    tuft(0, 1.52, back, new THREE.Vector3(0, -1, 0), 7);
+    tuft(0, 2.45, back - 0.05, new THREE.Vector3(0, 1, -0.3), 4);
+    for (const side of [-1, 1]) {
+        // a sleeve along the crossbar, straw out of the cuff
+        part(new THREE.CylinderGeometry(0.11, 0.15, 0.8, 5), shirt, side * 0.6, shoulder, back + 0.05, { rotate: [0, 0, -side * Math.PI / 2] });
+        tuft(side * 1.0, shoulder, back + 0.05, new THREE.Vector3(side, -0.2, 0), 5);
+        // a trouser leg dangling off the post, straw out of the bottom
+        part(new THREE.CylinderGeometry(0.12, 0.1, 0.8, 5), trousers, side * 0.14, 1.15, back - 0.02, { rotate: [0.1, 0, side * 0.06] });
+        tuft(side * 0.16, 0.72, back - 0.06, new THREE.Vector3(0, -1, -0.2), 4);
+    }
+    scene.add(scarecrow);
 }
 
 // ------------------------------------------------------------------ zoom
