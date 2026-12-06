@@ -1,0 +1,189 @@
+#sky {
+    position: relative;
+    width: 100%;
+    height: min(70vh, 560px);
+    background: #03040d;
+    touch-action: none;
+    cursor: grab;
+}
+
+#sky:active {
+    cursor: grabbing;
+}
+
+/* the scene renders at a fraction of the size and is scaled up without smoothing */
+#skyCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+}
+
+/* things sitting on the sky */
+.overlay {
+    position: absolute;
+    top: 0.75rem;
+}
+
+/* pixel-art icon buttons, straight on the sky */
+.icon {
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0.25rem;
+    color: #f3ecff;
+    background: none;
+    border: none;
+    opacity: 0.75;
+    /* a one-pixel shadow so they read against bright bits of sky */
+    filter: drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.8));
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    user-select: none;
+    touch-action: none;
+}
+
+.icon svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.icon:hover,
+.icon:focus-visible {
+    opacity: 1;
+}
+
+.icon.active {
+    color: #ffe27a;
+    opacity: 1;
+}
+
+.icon.dim {
+    opacity: 0.4;
+}
+
+.icon[hidden] {
+    display: none;
+}
+
+#controls {
+    left: 0.75rem;
+    display: flex;
+    gap: 0.25rem;
+}
+
+#fullscreenButton {
+    right: 0.75rem;
+}
+
+#gyroButton {
+    top: auto;
+    bottom: 0.75rem;
+    left: 0.75rem;
+}
+
+/* fullscreen: the sky covers the whole page */
+#sky.fullscreen {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 1000;
+}
+
+/* phone still upright: turn the view a quarter so it's landscape when held sideways */
+@media (orientation: portrait) {
+    #sky.fullscreen.turnable {
+        left: 100vw;
+        width: 100vh;
+        width: 100dvh;
+        height: 100vw;
+        transform-origin: top left;
+        transform: rotate(90deg);
+    }
+}
+
+body.noScroll {
+    overflow: hidden;
+}
+
+/* a chunky vertical zoom straight on the sky: + at the top, track, - at the bottom */
+/* the zoom */
+#bottomRight {
+    top: auto;
+    bottom: 0.75rem;
+    right: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.6rem;
+}
+
+#zoom {
+    align-self: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: default;
+}
+
+.zoomButton {
+    width: 1.6rem;
+    height: 1.6rem;
+    padding: 0;
+    font-family: 'VT323', monospace;
+    font-size: 1.4rem;
+    line-height: 1;
+    color: #f3ecff;
+    background: #2b2d63;
+    border: none;
+    /* pixel bevel: light top-left edge, dark bottom-right edge */
+    box-shadow: inset 2px 2px 0 #6b6fc0, inset -2px -2px 0 #14153a;
+    cursor: pointer;
+}
+
+.zoomButton:active {
+    box-shadow: inset 2px 2px 0 #14153a, inset -2px -2px 0 #6b6fc0;
+}
+
+#zoomTrack {
+    position: relative;
+    width: 0.6rem;
+    height: 8.5rem;
+    background:
+        /* notches, one per zoom step */
+        repeating-linear-gradient(to bottom, #8a86c9 0 2px, transparent 2px calc(100% / 11)) center / 100% calc(100% + 2px) no-repeat,
+        #0c0d24;
+    box-shadow: inset 2px 2px 0 #050614, inset -2px -2px 0 #3a3c7a;
+    cursor: ns-resize;
+    touch-action: none;
+}
+
+#zoomTrack:focus-visible {
+    outline: 2px solid #ffe27a;
+    outline-offset: 2px;
+}
+
+#zoomThumb {
+    position: absolute;
+    left: 50%;
+    width: 1.4rem;
+    height: 0.8rem;
+    transform: translateX(-50%);
+    background: #ffe27a;
+    box-shadow: inset 2px 2px 0 #fff6c8, inset -2px -2px 0 #b8902a;
+    pointer-events: none;
+}
+
+
+#hint {
+    font-family: 'VT323', monospace;
+    font-size: 1.2rem;
+    color: #828282;
+    min-height: 1.5em;
+}
