@@ -1,5 +1,5 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-import { shootingStar as shootingStarSound, toggleSound } from './ambience.js';
+import { shootingStar as shootingStarSound, setSound, soundRunning } from './ambience.js';
 import { setIcon } from './icons.js';
 
 // ------------------------------------------------------------------ setup
@@ -463,12 +463,36 @@ if (window.matchMedia('(pointer: coarse)').matches) {
 // ------------------------------------------------------------------ sound
 
 const soundButton = document.getElementById('soundButton');
+
+// sound is on by default
+let soundWanted = true;
+
+function showSound() {
+    setIcon(soundButton, soundWanted ? 'soundOn' : 'soundOff', soundWanted ? 'sound off' : 'sound on');
+    soundButton.classList.toggle('active', soundWanted);
+}
+showSound();
+
 soundButton.addEventListener('click', () => {
-    const on = toggleSound();
-    setIcon(soundButton, on ? 'soundOn' : 'soundOff', on ? 'sound off' : 'sound on');
-    soundButton.classList.toggle('active', on);
+    soundWanted = !soundWanted;
+    setSound(soundWanted);
+    showSound();
 });
-setIcon(soundButton, 'soundOff', 'sound on');
+
+// browsers hold sound back until the first tap, click or key press, so start
+// it then: the first drag, or on a phone the tap that turns the gyro on.
+// Several kinds of event, since phones differ in which ones count
+function startSoundOnInteraction(event) {
+    if (soundButton.contains(event.target)) {
+        return; // the sound button handles its own clicks
+    }
+    if (soundWanted && !soundRunning()) {
+        setSound(true);
+    }
+}
+for (const type of ['pointerdown', 'touchend', 'click', 'keydown']) {
+    document.addEventListener(type, startSoundOnInteraction, true);
+}
 setIcon(document.getElementById('resetButton'), 'reset', 'reset view');
 setIcon(fullscreenButton, 'fullscreen', 'fullscreen');
 

@@ -198,18 +198,26 @@ export function shootingStar() {
     osc.frequency.exponentialRampToValueAtTime(500, t + 0.8);
 }
 
-// call from a tap: browsers only start sound after one
-export function toggleSound() {
+// turn the sound on or off. Browsers only let it actually start from a tap,
+// click or key press, so call this from one of those
+export function setSound(wanted) {
     if (!ctx) {
+        if (!wanted) {
+            return;
+        }
         setUp();
     }
-    on = !on;
+    on = wanted;
     if (on) {
-        ctx.resume();
+        ctx.resume().catch(() => {});
     } else {
         // once it has faded out, stop the audio clock to save battery
         setTimeout(() => { if (!on) ctx.suspend(); }, 2500);
     }
     master.gain.setTargetAtTime(on ? 0.8 : 0, ctx.currentTime, 0.4);
-    return on;
+}
+
+// whether sound is actually coming out, not just wanted
+export function soundRunning() {
+    return !!ctx && on && ctx.state === 'running';
 }
