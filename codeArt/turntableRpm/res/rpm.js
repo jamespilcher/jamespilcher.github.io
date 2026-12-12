@@ -3,18 +3,25 @@ const AVERAGE_WINDOW_MS = 2000;
 const MAX_DEVIATION_PERCENT = 5;
 const IN_TUNE_PERCENT = 0.5;
 const NO_GYRO_TIMEOUT_MS = 1500;
+const GRAPH_POINT_WINDOW_MS = 100;
+const GRAPH_HISTORY_MS = 8000;
+const MIN_GRAPH_RANGE_PERCENT = 0.5;
 
 const dial = document.getElementById('dialCanvas');
+const graph = document.getElementById('graphCanvas');
 const startButton = document.getElementById('startButton');
 const statusText = document.getElementById('status');
 
 let samples = [];
+let graphPoints = [];
 let gotGyroReading = false;
 
-function resizeDial() {
-    const rect = dial.getBoundingClientRect();
-    dial.width = rect.width;
-    dial.height = rect.height;
+function resizeCanvases() {
+    for (const canvas of [dial, graph]) {
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+    }
 }
 
 // rotationRate.alpha is the spin around the axis coming out of the screen, in degrees per second.
@@ -26,12 +33,74 @@ function onMotion(event) {
 
     const now = performance.now();
     samples.push({ time: now, rpm: Math.abs(alpha) / 6 });
-    samples = samples.filter((s) => now - s.time <= AVERAGE_WINDOW_MS);
+    samples = samples.filter((s) => now - s.time <= Math.max(AVERAGE_WINDOW_MS, GRAPH_POINT_WINDOW_MS));
 }
 
-function averageRpm() {
-    if (samples.length === 0) return 0;
-    return samples.reduce((sum, s) => sum + s.rpm, 0) / samples.length;
+function averageRpm(windowMs = AVERAGE_WINDOW_MS) {
+    const now = performance.now();
+    const recent = samples.filter((s) => now - s.time <= windowMs);
+    if (recent.length === 0) return 0;
+    return recent.reduce((sum, s) => sum + s.rpm, 0) / recent.length;
+}
+
+function recordGraphPoint() {
+    const now = performance.now();
+    graphPoints.push({ time: now, rpm: averageRpm(GRAPH_POINT_WINDOW_MS) });
+    graphPoints = graphPoints.filter((p) => now - p.time <= GRAPH_HISTORY_MS);
+}
+
+// Unweighted wow and flutter: the RMS speed variation around the mean over the graph history, in percent.
+function wowFlutterPercent() {
+    if (graphPoints.length < 2) return 0;
+    const mean = graphPoints.reduce((sum, p) => sum + p.rpm, 0) / graphPoints.length;
+    if (mean === 0) return 0;
+    const meanSquare = graphPoints.reduce((sum, p) => sum + ((p.rpm - mean) / mean) ** 2, 0) / graphPoints.length;
+    return Math.sqrt(meanSquare) * 100;
+}
+
+function drawGraph(active) {
+    const ctx = graph.getContext('2d');
+    const w = graph.width;
+    const h = graph.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const rpm = averageRpm();
+    const spinning = active && rpm > 10;
+    const target = nearestSpeed(rpm);
+    const deviations = spinning ? graphPoints.map((p) => ((p.rpm - target) / target) * 100) : [];
+    const range = Math.max(MIN_GRAPH_RANGE_PERCENT, ...deviations.map((d) => Math.abs(d) * 1.2));
+    const toY = (deviation) => h / 2 - (deviation / range) * (h / 2);
+
+    ctx.strokeStyle = '#999';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
+    if (deviations.length > 1) {
+        const now = performance.now();
+        ctx.strokeStyle = '#c62828';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        graphPoints.forEach((p, i) => {
+            const x = w - ((now - p.time) / GRAPH_HISTORY_MS) * w;
+            if (i === 0) ctx.moveTo(x, toY(deviations[i]));
+            else ctx.lineTo(x, toY(deviations[i]));
+        });
+        ctx.stroke();
+    }
+
+    ctx.fillStyle = '#000';
+    ctx.font = '12px Arial';
+    ctx.textAlign = 'left';
+    ctx.fillText(`+${range.toFixed(2)}%`, 4, 14);
+    ctx.fillText(`-${range.toFixed(2)}%`, 4, h - 6);
+    ctx.fillText(spinning ? `${formatSpeed(target)} rpm` : '', 4, h / 2 - 4);
+
+    ctx.font = '16px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(spinning ? `wow/flutter: ${wowFlutterPercent().toFixed(2)}%` : 'wow/flutter: --', w / 2, 18);
 }
 
 function nearestSpeed(rpm) {
@@ -107,7 +176,9 @@ function drawDial(active) {
 }
 
 function loop() {
+    recordGraphPoint();
     drawDial(true);
+    drawGraph(true);
     requestAnimationFrame(loop);
 }
 
@@ -134,8 +205,10 @@ async function start() {
 
 startButton.addEventListener('click', start);
 window.addEventListener('resize', () => {
-    resizeDial();
+    resizeCanvases();
     drawDial(startButton.disabled);
+    drawGraph(startButton.disabled);
 });
-resizeDial();
+resizeCanvases();
 drawDial(false);
+drawGraph(false);
