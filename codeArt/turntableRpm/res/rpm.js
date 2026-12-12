@@ -24,15 +24,17 @@ function resizeCanvases() {
     }
 }
 
-// rotationRate.alpha is the spin around the axis coming out of the screen, in degrees per second.
-// One revolution is 360 degrees, so RPM = degrees per second * 60 / 360.
+// Browsers disagree on which of alpha, beta and gamma is the axis out of the screen, so this uses the
+// length of the whole rotation vector. On a platter the phone only spins about one axis, so the length is
+// the spin rate in degrees per second. One revolution is 360 degrees, so RPM = degrees per second / 6.
 function onMotion(event) {
-    const alpha = event.rotationRate && event.rotationRate.alpha;
-    if (alpha === null || alpha === undefined) return;
+    const rate = event.rotationRate;
+    if (!rate || rate.alpha === null || rate.alpha === undefined) return;
     gotGyroReading = true;
 
+    const degreesPerSecond = Math.hypot(rate.alpha, rate.beta || 0, rate.gamma || 0);
     const now = performance.now();
-    samples.push({ time: now, rpm: Math.abs(alpha) / 6 });
+    samples.push({ time: now, rpm: degreesPerSecond / 6 });
     samples = samples.filter((s) => now - s.time <= Math.max(AVERAGE_WINDOW_MS, GRAPH_POINT_WINDOW_MS));
 }
 
@@ -176,6 +178,9 @@ function drawDial(active) {
 }
 
 function loop() {
+    if (gotGyroReading) {
+        statusText.textContent = averageRpm() > 10 ? '' : 'Gyro is working. Waiting for the platter to spin.';
+    }
     recordGraphPoint();
     drawDial(true);
     drawGraph(true);
