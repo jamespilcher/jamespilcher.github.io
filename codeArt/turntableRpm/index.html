@@ -1,0 +1,54 @@
+---
+layout: null
+---
+<!doctype html>
+
+<meta
+  name="viewport"
+  content="width=device-width, height=device-height, initial-scale=1"
+/>
+
+<html lang="en">
+  <head>
+    <title>turntableRpm</title>
+    <link rel="stylesheet" href="res/styles.css" />
+    <link rel="stylesheet" href="../../res/main.css" />
+    <link rel="icon" href="../../../res/jim.png" />
+    <!-- Google tag (gtag.js) -->
+    <script
+      async
+      src="https://www.googletagmanager.com/gtag/js?id=G-REWLQQ5D58"
+    ></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag("js", new Date());
+
+      gtag("config", "G-REWLQQ5D58");
+    </script>
+  </head>
+
+  <body>
+    {% include navbar.html %}
+    <div class="container">
+      <div class="blogtitle">
+        <i>turntableRpm</i>
+      </div>
+      <br />
+      <p>Lay your phone flat in the middle of the platter, press start, then spin up the record player.</p>
+
+      <div class="dial-container">
+        <canvas id="dialCanvas"></canvas>
+      </div>
+
+      <div class="controls-row">
+        <button id="startButton">start</button>
+      </div>
+      <p id="status"></p>
+    </div>
+    <script src="res/rpm.js"></script>
+    {% include footer.html %}
+  </body>
+</html>
